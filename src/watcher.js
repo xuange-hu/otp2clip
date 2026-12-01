@@ -1,0 +1,161 @@
+/**
+ * IMAP 监听核心：多账号并行，IDLE 实时推送（服务器不支持时自动退化为轮询）。
+ *
+ * 关键设计（也回答"邮箱客户端没打开怎么办"）：
+ *   本模块自己就是一个只读迷你邮件客户端——它直连 IMAP 服务器，
+ *   与用户装没装 Foxmail/Outlook/手机邮箱 App 完全无关。
+ */
+import { ImapFlow } from 'imapflow';
+import { simpleParser } from 'mailparser';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { extractCode, stripHtml } from './extract.js';
+import { copyToClipboard } from './clipboard.js';
+import { notify } from './notify.js';
+import { refreshAccessToken } from './config.js';
+import { StateStore } from './state.js';
+import * as logger from './log.js';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const LAST_CODE_FILE = path.join(os.homedir(), '.otp2clip', 'last-code.txt');
+
+function buildAuth(acc) {
+  if (acc.oauth2 && (acc.oauth2.accessToken || acc.oauth2.refreshToken)) {
+    return refreshAccessToken(acc.oauth2)
+      .then((accessToken) => ({ user: acc.user, accessToken }));
+  }
+  if (!acc.secret) {
+    return Promise.reject(new Error(`账号 ${acc.user} 未配置凭证（secret/authCode/appPassword 或 oauth2）`));
+  }
+  return Promise.resolve({ user: acc.user, pass: acc.secret });
+}
+
+/** 单个账号的一轮会话（断线抛错，由 runAccount 重连） */
+async function session(acc, cfg, state) {
+  const auth = await buildAuth(acc);
+  const client = new ImapFlow({
+    host: acc.imap.host,
+    port: acc.imap.port,
+    secure: acc.imap.secure,
+    auth,
+    logger: false,
+    socketTimeout: 0, // 长连接，不因空闲断开
+    tls: { rejectUnauthorized: true },
+  });
+
+  let draining = null;
+  let closed = false;
+  client.on('error', (e) => logger.warn(`[${acc.name}] IMAP 错误: ${e.message}`));
+  client.on('close', () => { closed = true; });
+
+  await client.connect();
+  logger.info(`[${acc.name}] 已连接 ${acc.imap.host}:${acc.imap.port}（${acc.user}）`);
+
+  const lock = await client.getMailboxLock('INBOX');
+  const supportsIdle = client.capabilities.has('IDLE');
+
+  async function drain() {
+    if (draining) return draining;
+    draining = (async () => {
+      try {
+        const uids = await client.search({ seen: false }, { uid: true });
+        const todo = (uids || []).filter((u) => !state.seen(acc.id, u));
+        if (todo.length === 0) return;
+        for await (const msg of client.fetch(todo, { source: true }, { uid: true })) {
+          if (msg.uid === undefined) continue;
+          try {
+            const parsed = await simpleParser(msg.source);
+            const subject = parsed.subject || '';
+            const body = parsed.text || stripHtml(parsed.html || '');
+            const hit = extractCode(subject, body, cfg.extract);
+            state.mark(acc.id, msg.uid); // 无论是否命中都记账，避免重复扫描
+            if (!hit) continue;
+            deliver(acc, hit, subject, parsed);
+          } catch (e) {
+            logger.warn(`[${acc.name}] 解析 UID ${msg.uid} 失败: ${e.message}`);
+          }
+        }
+      } finally {
+        draining = null;
+      }
+    })();
+    return draining;
+  }
+
+  function deliver(acc2, hit, subject, parsed) {
+    const from = parsed.from?.value?.[0]?.address || parsed.from?.text || '';
+    let via = null;
+    if (cfg.clipboard) via = copyToClipboard(hit.code);
+    try {
+      fs.mkdirSync(path.dirname(LAST_CODE_FILE), { recursive: true });
+      fs.writeFileSync(LAST_CODE_FILE, `${hit.code}\n`, 'utf8');
+    } catch { /* ignore */ }
+
+    if (via) {
+      logger.info(`✅ [${acc2.name}] 验证码 ${hit.code} → 剪贴板（${via}）｜${from}｜${subject.slice(0, 40)}`);
+    } else if (cfg.clipboard) {
+      logger.warn(`[${acc2.name}] 验证码 ${hit.code} 剪贴板写入失败，已存 ${LAST_CODE_FILE}`);
+    } else {
+      logger.info(`[${acc2.name}] 验证码 ${hit.code}（剪贴板已禁用）｜${from}`);
+    }
+    if (cfg.notify) notify('验证码已复制', `${hit.code}（${acc2.name}）`);
+  }
+
+  try {
+    await drain(); // 开机补漏：抓取所有未读
+    client.on('exists', () => { drain().catch(() => {}); }); // IDLE 推送 → 立刻抓
+
+    if (supportsIdle) {
+      for (;;) {
+        await drain();
+        await client.idle().catch(() => {}); // 有新邮件/超时即返回
+        if (closed) throw new Error('连接已关闭');
+        await sleep(300);
+      }
+    } else {
+      // 无 IDLE（如 Mail.ru）：退化为轮询
+      logger.info(`[${acc.name}] 服务器不支持 IDLE，使用 ${cfg.pollFallbackSeconds}s 轮询`);
+      for (;;) {
+        await client.noop();
+        await drain();
+        if (closed) throw new Error('连接已关闭');
+        await sleep(cfg.pollFallbackSeconds * 1000);
+      }
+    }
+  } finally {
+    try { lock.release(); } catch { /* ignore */ }
+    await client.logout().catch(() => {});
+  }
+}
+
+/** 单账号守护：断线指数退避重连，永不放弃 */
+export async function runAccount(acc, cfg, { state, stopSignal }) {
+  let wait = 5000;
+  while (!stopSignal.stopped) {
+    try {
+      await session(acc, cfg, state);
+      wait = 5000;
+    } catch (e) {
+      logger.warn(`[${acc.name}] 会话结束: ${e.message}，${Math.round(wait / 1000)}s 后重连`);
+      await sleep(wait);
+      wait = Math.min(wait * 2, 5 * 60 * 1000);
+    }
+  }
+}
+
+/** 全部账号并行启动。返回 stop() */
+export function runAll(cfg) {
+  logger.setLogFile(cfg.logFile);
+  const state = new StateStore();
+  const stopSignal = { stopped: false };
+
+  for (const acc of cfg.accounts) {
+    runAccount(acc, cfg, { state, stopSignal }).catch((e) => {
+      logger.error(`[${acc.name}] 退出: ${e.message}`);
+    });
+  }
+  logger.info(`otp2clip 已启动，监听 ${cfg.accounts.length} 个账号：${cfg.accounts.map((a) => a.name).join('、')}`);
+
+  return () => { stopSignal.stopped = true; };
+}

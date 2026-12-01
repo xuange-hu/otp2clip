@@ -1,0 +1,7 @@
+node_modules/
+.env
+config.json
+*.log
+.otp2clip-state.json
+scripts/otp2clip-hidden.vbs
+.DS_Store

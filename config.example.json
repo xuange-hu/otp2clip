@@ -1,0 +1,42 @@
+{
+  "accounts": [
+    {
+      "name": "qq-main",
+      "provider": "qq",
+      "user": "123456789@qq.com",
+      "secret": "这里填 QQ 邮箱授权码"
+    },
+    {
+      "name": "gmail",
+      "provider": "gmail",
+      "user": "me@gmail.com",
+      "secret": "这里填 16 位 App Password（无空格）"
+    },
+    {
+      "name": "outlook",
+      "provider": "outlook",
+      "user": "me@outlook.com",
+      "oauth2": {
+        "accessToken": "可选：已有 access token",
+        "refreshToken": "可选：refresh token（配了可自动续期）",
+        "clientId": "你的 OAuth 应用 client_id"
+      }
+    },
+    {
+      "name": "company-mail",
+      "provider": "custom",
+      "user": "me@company.com",
+      "secret": "登录密码或专用密码",
+      "imap": { "host": "imap.company.com", "port": 993, "secure": true }
+    }
+  ],
+  "extract": {
+    "extraPatterns": [],
+    "excludePatterns": []
+  },
+  "clipboard": true,
+  "notify": true,
+  "markSeen": false,
+  "pollFallbackSeconds": 60,
+  "logFile": ""
+}

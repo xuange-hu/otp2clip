@@ -1,0 +1,37 @@
+{
+  "name": "otp2clip",
+  "version": "1.0.0",
+  "description": "把邮箱验证码自动复制到剪贴板 — 多邮箱 IMAP 验证码监听器 / Auto-copy email verification codes to clipboard",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs",
+    "test": "test"
+  },
+  "scripts": {
+    "start": "node bin/otp2clip.js run",
+    "test": "node --test"
+  },
+  "keywords": [
+    "otp",
+    "verification-code",
+    "imap",
+    "clipboard",
+    "email",
+    "2fa",
+    "验证码",
+    "邮箱"
+  ],
+  "author": "xuange-hu",
+  "license": "MIT",
+  "dependencies": {
+    "imapflow": "^2.12.2",
+    "mailparser": "^3.15.1"
+  },
+  "type": "module",
+  "bin": {
+    "otp2clip": "bin/otp2clip.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

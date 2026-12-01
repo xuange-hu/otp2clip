@@ -1,0 +1,134 @@
+# otp2clip 📩→📋
+
+> **把邮箱验证码自动复制到剪贴板。** 邮件一到，Ctrl+V 直接粘贴。
+>
+> *Auto-copy email verification codes (OTP) to your clipboard — works with QQ Mail, Gmail, 163, Outlook, iCloud and any IMAP server.*
+
+无需打开任何邮箱网页或邮件客户端：本工具自己就是一个常驻后台的只读迷你邮件客户端，收到验证码邮件即提取码值并写入系统剪贴板。
+
+## 特性
+
+- **多邮箱**：QQ、163/126/yeah、新浪、搜狐、阿里、139/189、Gmail、Outlook、iCloud、Yahoo、AOL、Zoho、Fastmail、GMX、Mail.ru、Yandex、Proton（Bridge）、自建/企业/校园邮箱……23 个内置预设 + 任意 IMAP 兜底
+- **多账号并行**：同时监听多个邮箱，谁先来码谁进剪贴板
+- **实时**：IMAP IDLE 服务器推送（秒级）；不支持 IDLE 的服务器自动退化为轮询
+- **关机补漏**：错过的验证码，开机连上即自动补抓
+- **零上传**：凭证与邮件只在本机，无任何云端中转
+- **最小权限**：默认只读（BODY.PEEK 语义），不标记已读、不删信、不发信
+- **跨平台**：Windows / macOS / Linux，一条命令装成开机自启
+- **可扩展**：加一个服务商 = 加一条配置记录，欢迎 PR
+
+## 快速开始
+
+```bash
+# 1. 安装（需要 Node.js ≥ 18）
+npm install          # 国内网络可加 --registry=https://registry.npmmirror.com
+
+# 2. 配置账号（二选一）
+cp config.example.json config.json   # 多账号用 config.json
+cp .env.example .env                 # 单账号用 .env
+
+# 3. 自测一下（不连邮箱，只验证提取和剪贴板）
+node bin/otp2clip.js test "您的验证码是 882154，5 分钟内有效"
+
+# 4. 体检
+node bin/otp2clip.js doctor
+
+# 5. 启动监听
+node bin/otp2clip.js run
+
+# 6. 装成开机自启（可选，推荐）
+node bin/otp2clip.js install-service
+```
+
+最小配置示例（`.env`）：
+
+```ini
+OTP2CLIP_PROVIDER=qq
+OTP2CLIP_USER=123456789@qq.com
+OTP2CLIP_SECRET=你的QQ邮箱授权码
+```
+
+多账号用 `config.json`（见 `config.example.json`），支持 provider 预设、自定义 IMAP、OAuth2。
+
+## 工作原理（为什么不需要打开邮箱？）
+
+```
+发件方 ──► 邮箱服务器 (imap.qq.com:993)
+                    ▲
+                    │ IMAP 长连接 + IDLE 推送（TLS 加密）
+                    │
+             otp2clip 后台守护（开机自启，隐藏运行）
+                    │ 提取验证码（中英文模式 + 打分兜底）
+                    ▼
+             系统剪贴板 ──► 你按 Ctrl+V 粘贴
+```
+
+验证码邮件的路径是「发件方 → 邮件服务器 → 你的电脑」。手机要不要装 App、网页版开不开、Foxmail/Outlook 开不开，都与这条路径无关——otp2clip 直接连**邮件服务器**拉取。详见 [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md)。
+
+## 三个常见问题
+
+### 1. 登录权限是哪来的？要给工具我的密码吗？
+
+**不要、也不需要给登录密码。** 各大邮箱都为"第三方客户端"提供了受限凭证，与登录密码分离、可随时吊销：
+
+| 凭证类型 | 哪些邮箱 | 怎么拿 |
+|---|---|---|
+| **授权码 / 客户端授权码** | QQ、163/126/yeah、新浪等国内邮箱 | 网页版设置里开启 IMAP/SMTP 服务时生成，一串专用字符 |
+| **应用专用密码 (App Password)** | Gmail、iCloud、Yahoo、AOL | 先开两步验证，在账户安全页生成 16 位专用密码 |
+| **OAuth2 token** | Gmail、Outlook（微软已停用普通密码登录 IMAP） | 浏览器授权一次，工具持有可撤销的 token |
+| **登录密码** | 自建 / 部分企业邮箱 | 按服务器要求，有些也提供"客户端专用密码" |
+
+以 QQ 邮箱为例：设置 → 账户 → 开启 IMAP/SMTP 服务 → 手机发条短信 → 得到**授权码**。这个码只能收发邮件，不能登录你的 QQ、不能改密码，泄露了随时可以重新生成使其作废。完整图文路径见 [docs/PROVIDERS.md](docs/PROVIDERS.md)。
+
+### 2. 支持哪些邮箱？能不能再多点？
+
+内置 23 个预设（`otp2clip providers` 查看全表），没列到的任何标准 IMAP 邮箱用 `provider: custom` 填 host/port 即可——企业微信邮箱、Coremail、学校邮箱、公司 Exchange 网关都行。开源扩展方式：
+
+- 加服务商预设：`src/providers.js` 加一条记录（host/端口/凭证类型/开通指引），提 PR
+- 特殊提取格式：`config.json` 的 `extract.extraPatterns` 加自定义正则
+- 认证方式：授权码 / 应用密码 / OAuth2 / 登录密码四种自由组合
+
+### 3. 邮箱软件没打开，也能自动复制吗？
+
+**能，这正是本工具存在的意义。** 你平时用的"邮箱软件"（网页版、Foxmail、手机 App）只是查看邮件的界面；收验证码这件事只需要有人去服务器把信取出来。otp2clip 就是这个"取信人"，它开机自动在后台运行（隐藏窗口/系统服务），与任何邮件客户端的开关无关。唯一前提是：**这台电脑开着机、有网络**。关机期间错过的验证码，开机后会自动补取。
+
+## 命令
+
+| 命令 | 作用 |
+|---|---|
+| `otp2clip run` | 启动监听（默认） |
+| `otp2clip test [文本]` | 测试提取 + 写剪贴板 |
+| `otp2clip providers [key]` | 查看服务商预设与开通指引 |
+| `otp2clip doctor` | 检查配置 / 剪贴板 / IMAP 连通性 |
+| `otp2clip install-service` | 安装开机自启（Win 启动项 / macOS launchd / Linux systemd） |
+| `otp2clip uninstall-service` | 移除开机自启 |
+
+## 配置项（config.json）
+
+| 字段 | 默认 | 说明 |
+|---|---|---|
+| `accounts[]` | — | 账号数组：`provider`/`user`/`secret`（或 `oauth2`），可覆盖 `imap.host/port` |
+| `clipboard` | `true` | 是否写剪贴板 |
+| `notify` | `false` | 是否弹桌面通知 |
+| `markSeen` | `false` | 是否把处理过的邮件标已读（默认不动邮箱） |
+| `pollFallbackSeconds` | `60` | 无 IDLE 服务器的轮询间隔 |
+| `extract.extraPatterns` | `[]` | 自定义提取正则（优先级最高） |
+| `extract.excludePatterns` | `[]` | 自定义排除正则 |
+| `logFile` | `~/.otp2clip/otp2clip.log` | 日志路径 |
+
+提取策略：先跑"关键词锚定"高精度正则（主题优先，正文其次；支持中/英/德/法关键词；排除年份、金额、时长等噪音），全部失手再走邻域打分兜底。单测见 `test/extract.test.js`。
+
+## 隐私与安全
+
+- 凭证只存本地 `config.json` / `.env`（已 gitignore），建议 `chmod 600`
+- 邮件正文仅在内存中解析，只落盘日志中的码值（可用 `logFile` 关掉）
+- 默认只读：不标记已读、不删信、不发信、不转发
+- 详见 [docs/SECURITY.md](docs/SECURITY.md)
+
+## 贡献
+
+欢迎 PR：新增邮箱预设、提取规则、平台适配。加预设只需改 `src/providers.js` 一处；提交前跑 `npm test`。
+
+## License
+
+[MIT](LICENSE)

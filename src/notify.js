@@ -1,0 +1,30 @@
+/**
+ * 可选桌面通知（复制成功提示）。全部静默失败。
+ */
+import { spawnSync } from 'node:child_process';
+
+function run(cmd, args) {
+  try {
+    spawnSync(cmd, args, { timeout: 5000, windowsHide: true });
+  } catch { /* ignore */ }
+}
+
+export function notify(title, message) {
+  if (process.platform === 'win32') {
+    const ps = [
+      '-NoProfile', '-Command',
+      `Add-Type -AssemblyName System.Windows.Forms; ` +
+      `$n=New-Object System.Windows.Forms.NotifyIcon; ` +
+      `$n.Icon=[System.Drawing.SystemIcons]::Information; $n.Visible=$true; ` +
+      `$n.ShowBalloonTip(4000, '${String(title).replace(/'/g, "''")}', '${String(message).replace(/'/g, "''")}', 'Info'); ` +
+      `Start-Sleep -Seconds 5; $n.Dispose()`,
+    ];
+    run('powershell.exe', ps);
+    return;
+  }
+  if (process.platform === 'darwin') {
+    run('osascript', ['-e', `display notification "${String(message).replace(/"/g, '\\"')}" with title "${String(title).replace(/"/g, '\\"')}"`]);
+    return;
+  }
+  run('notify-send', [title, message]);
+}

@@ -1,0 +1,170 @@
+#!/usr/bin/env node
+/**
+ * otp2clip CLI — 把邮箱验证码自动复制到剪贴板
+ * 命令：run | test | providers | doctor | install-service | uninstall-service
+ */
+import net from 'node:net';
+import tls from 'node:tls';
+import fs from 'node:fs';
+import path from 'node:path';
+import { extractCode, stripHtml } from '../src/extract.js';
+import { copyToClipboard, clipboardAvailable } from '../src/clipboard.js';
+import { PROVIDERS, guessProvider } from '../src/providers.js';
+import { loadConfig, HOME_DIR } from '../src/config.js';
+import { installService, uninstallService } from '../src/service.js';
+import { runAll } from '../src/watcher.js';
+
+const VERSION = '1.0.0';
+
+function help() {
+  console.log(`otp2clip v${VERSION} — 把邮箱验证码自动复制到剪贴板
+
+用法:
+  otp2clip run                       启动监听（默认命令）
+  otp2clip test [邮件文本...]         测试提取 + 写剪贴板（不连邮箱）
+  otp2clip providers [服务商key]      查看内置服务商 / 开通指引
+  otp2clip doctor                    检查配置、剪贴板、IMAP 连通性
+  otp2clip install-service           安装开机自启（Win/mac/Linux）
+  otp2clip uninstall-service         移除开机自启
+
+配置（二选一）:
+  1) config.json（参考 config.example.json，支持多账号）
+  2) 环境变量 / .env：OTP2CLIP_USER + OTP2CLIP_SECRET
+     （兼容 QQ_EMAIL_ACCOUNT + QQ_EMAIL_AUTH_CODE）
+
+详细文档: README.md · docs/PROVIDERS.md · docs/HOW-IT-WORKS.md`);
+}
+
+async function cmdTest(argv) {
+  const text = argv.length ? argv.join(' ') : '【示例】您的验证码是 882154，5 分钟内有效，请勿泄露。';
+  const hit = extractCode('请查收您的验证码', stripHtml(text));
+  if (!hit) {
+    console.log('未提取到验证码。样例文本:');
+    console.log('  ' + text.slice(0, 200));
+    return 1;
+  }
+  const via = copyToClipboard(hit.code);
+  console.log(`提取到验证码: ${hit.code}（来源: ${hit.source}，方式: ${hit.via}）`);
+  console.log(via ? `✅ 已写入剪贴板（${via}），直接 Ctrl+V` : '⚠️ 剪贴板写入失败');
+  return 0;
+}
+
+function cmdProviders(argv) {
+  const key = argv[0];
+  if (key && PROVIDERS[key]) {
+    const p = PROVIDERS[key];
+    console.log(`${p.name}（${key}）
+  IMAP:     ${p.imap ? `${p.imap.host}:${p.imap.port} ${p.imap.secure ? 'SSL/TLS' : 'STARTTLS'}` : '（自定义）'}
+  凭证类型: ${p.auth}（${p.secretName}）
+  开通方法: ${p.howto}${p.docs ? `\n  参考文档: ${p.docs}` : ''}`);
+    return 0;
+  }
+  console.log('内置服务商（otp2clip providers <key> 看详情）:');
+  for (const [k, p] of Object.entries(PROVIDERS)) {
+    const imap = p.imap ? `${p.imap.host}:${p.imap.port}` : '自定义';
+    console.log(`  ${k.padEnd(10)} ${p.name.padEnd(22)} ${imap.padEnd(28)} ${p.auth}`);
+  }
+  console.log('\n没列到的邮箱一律走 provider=custom，填 imap.host/port 即可。');
+  return 0;
+}
+
+function probeTls(host, port, timeoutMs = 6000) {
+  return new Promise((resolve) => {
+    const sock = tls.connect({ host, port, servername: host, rejectUnauthorized: false }, () => {
+      sock.end();
+      resolve({ ok: true });
+    });
+    sock.setTimeout(timeoutMs, () => { sock.destroy(); resolve({ ok: false, err: 'timeout' }); });
+    sock.on('error', (e) => resolve({ ok: false, err: e.message }));
+  });
+}
+
+async function cmdDoctor() {
+  const problems = [];
+  console.log(`otp2clip doctor（Node ${process.version} / ${process.platform}）\n`);
+
+  let cfg = null;
+  try {
+    cfg = loadConfig({});
+    console.log(`✅ 配置加载成功${cfg.configFile ? `（${cfg.configFile}）` : '（环境变量）'}`);
+    console.log(`   账号数: ${cfg.accounts.length}`);
+    for (const a of cfg.accounts) {
+      const cred = a.oauth2?.accessToken || a.oauth2?.refreshToken ? 'oauth2'
+        : a.secret ? a.auth : '❌ 无凭证';
+      console.log(`   - ${a.name}: ${a.user} @ ${a.imap.host}:${a.imap.port}（${cred}）`);
+      if (!a.oauth2?.accessToken && !a.oauth2?.refreshToken && !a.secret) {
+        problems.push(`账号 ${a.user} 缺少凭证`);
+      }
+    }
+  } catch (e) {
+    console.log(`❌ 配置: ${e.message}`);
+    problems.push('配置缺失');
+  }
+
+  const clip = clipboardAvailable();
+  console.log(`${clip ? '✅' : '❌'} 剪贴板${clip ? '可用' : '不可用'}`);
+  if (!clip) problems.push('剪贴板不可用');
+
+  if (cfg) {
+    for (const a of cfg.accounts) {
+      const r = await probeTls(a.imap.host, a.imap.port);
+      console.log(`${r.ok ? '✅' : '❌'} IMAP 连通 ${a.imap.host}:${a.imap.port}${r.ok ? '' : `（${r.err}）`}`);
+      if (!r.ok) problems.push(`${a.imap.host} 不可达`);
+    }
+  }
+
+  console.log(problems.length ? `\n发现问题 ${problems.length} 项：${problems.join('；')}` : '\n全部检查通过 ✅');
+  return problems.length ? 1 : 0;
+}
+
+async function cmdRun() {
+  let cfg;
+  try {
+    cfg = loadConfig({});
+  } catch (e) {
+    console.error(`配置错误: ${e.message}`);
+    console.error('快速上手: 复制 config.example.json 为 config.json 填入账号，或看 README「快速开始」');
+    return 1;
+  }
+  fs.mkdirSync(HOME_DIR, { recursive: true });
+  runAll(cfg);
+  console.log('按 Ctrl+C 停止');
+  await new Promise(() => {}); // 永驻
+  return 0;
+}
+
+async function main() {
+  const [cmd = 'run', ...argv] = process.argv.slice(2);
+  switch (cmd) {
+    case 'run': return cmdRun();
+    case 'test': return cmdTest(argv);
+    case 'providers': return cmdProviders(argv);
+    case 'doctor': return cmdDoctor();
+    case 'install-service': {
+      const r = installService();
+      console.log('✅ 已安装开机自启:');
+      for (const p of r.installed) console.log('   ' + p);
+      if (r.hint) console.log('   ' + r.hint);
+      console.log('   凭证仍从 config.json / .env 读取，勿把凭证写进启动脚本。');
+      return 0;
+    }
+    case 'uninstall-service': {
+      const r = uninstallService();
+      console.log(r.removed.length ? `✅ 已移除:\n   ${r.removed.join('\n   ')}` : '没有找到已安装的自启项');
+      if (r.hint) console.log('   ' + r.hint);
+      return 0;
+    }
+    case '-v': case '--version': case 'version':
+      console.log(VERSION); return 0;
+    case '-h': case '--help': case 'help':
+    default:
+      help(); return cmd === 'help' || cmd.startsWith('-') ? 0 : 1;
+  }
+}
+
+main().then((code) => {
+  if (code !== 0 && Number.isInteger(code)) process.exitCode = code;
+}).catch((e) => {
+  console.error('致命错误: ' + (e?.stack || e));
+  process.exitCode = 1;
+});
