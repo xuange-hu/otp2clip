@@ -1,6 +1,6 @@
 {
   "name": "otp2clip",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "把邮箱验证码自动复制到剪贴板 — 多邮箱 IMAP 验证码监听器 / Auto-copy email verification codes to clipboard",
   "main": "index.js",
   "directories": {

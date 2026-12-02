@@ -14,7 +14,7 @@ import { loadConfig, HOME_DIR } from '../src/config.js';
 import { installService, uninstallService } from '../src/service.js';
 import { runAll } from '../src/watcher.js';
 
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 
 function help() {
   console.log(`otp2clip v${VERSION} — 把邮箱验证码自动复制到剪贴板
