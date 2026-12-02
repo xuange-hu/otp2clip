@@ -21,12 +21,14 @@ function win() {
   const batPath = path.join(startup, 'otp2clip-startup.bat');
 
   fs.mkdirSync(path.join(PROJECT_ROOT, 'scripts'), { recursive: true });
+  // 直接由 WScript.Shell.Run 启动 node（不经 cmd，避免 cmd /c 引号剥离问题）；
+  // 注释用纯 ASCII，VBS 按 ANSI 读取，非 ASCII 注释会乱码。
   fs.writeFileSync(vbsPath,
-    `' otp2clip 隐藏守护（崩溃自动重启）\r\n` +
+    `' otp2clip hidden daemon (auto-restart on crash)\r\n` +
     `Set sh = CreateObject("WScript.Shell")\r\n` +
     `nodeExe = """${NODE}"""\r\n` +
     `script = """${BIN}"""\r\n` +
-    `Do\r\n  sh.Run "cmd /c " & nodeExe & " " & script & " run", 0, True\r\n  WScript.Sleep 5000\r\nLoop\r\n`,
+    `Do\r\n  sh.Run nodeExe & " " & script & " run", 0, True\r\n  WScript.Sleep 5000\r\nLoop\r\n`,
     'utf8');
   fs.mkdirSync(startup, { recursive: true });
   fs.writeFileSync(batPath,
