@@ -98,6 +98,39 @@ test('防误报不误伤：正常验证码仍提取', () => {
   assert.equal(r2.code, 'X7K2M9');
 });
 
+test('多语言：日/韩/西/俄关键词', () => {
+  assert.equal(extractCode('', '認証コードは 445566 です').code, '445566');
+  assert.equal(extractCode('', '인증 코드: 778899').code, '778899');
+  assert.equal(extractCode('', 'Su código de verificación es 112233').code, '112233');
+  assert.equal(extractCode('', 'Код подтверждения: 554433').code, '554433');
+});
+
+test('置信度字段：pattern 高 / score 中', () => {
+  const r1 = extractCode('', 'Your verification code is 482913');
+  assert.equal(r1.via, 'pattern');
+  assert.ok(r1.confidence >= 0.9, `pattern confidence=${r1.confidence}`);
+  const r2 = extractCode('', '系统生成的动态验证，编号 445566，用它完成登录。');
+  if (r2) {
+    assert.equal(r2.via, 'score');
+    assert.ok(r2.confidence >= 0.5 && r2.confidence < 0.9, `score confidence=${r2.confidence}`);
+  }
+});
+
+test('claimer：URL 片段 / 电话 / 日期不误提', () => {
+  const url = '详情见 https://example.com/order/123456/index.html';
+  assert.equal(extractCode('', url), null);
+  const phone = '客服电话 027-88886666 转人工';
+  assert.equal(extractCode('', phone), null);
+  const date = '日期 2026-12-03 的会议记录 889900 号文件';
+  assert.equal(extractCode('会议纪要', date), null);
+});
+
+test('防误报：金额 / 支付类修饰词', () => {
+  assert.equal(extractCode('', 'Payment code: 556677 has been processed'), null);
+  assert.equal(extractCode('', 'card code: 411111 is saved'), null);
+  assert.equal(extractCode('', 'total amount code: 250000'), null);
+});
+
 test('StateStore: UIDVALIDITY 变化清空记账', async () => {
   const { StateStore } = await import('../src/state.js');
   const fs = await import('node:fs');

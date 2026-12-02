@@ -111,10 +111,14 @@ OTP2CLIP_SECRET=你的QQ邮箱授权码
 | 命令 | 作用 |
 |---|---|
 | `otp2clip run` | 启动监听（默认；配置未就绪时每 60s 自动重试） |
-| `otp2clip get [--raw]` | 一次性取最近一个验证码并复制（`--raw` 只输出码，供脚本/CI） |
-| `otp2clip test [文本]` | 测试提取 + 写剪贴板 |
+| `otp2clip get [--raw] [--no-copy] [--account <name>]` | 一次性取最近一个验证码并复制（`--raw` 只输出码，供脚本/CI；exit 3 = 窗口内无码） |
+| `otp2clip watch [--timeout <s>] [--raw]` | **等待下一个新验证码到达**（E2E/自动化等待场景，默认 120s 超时） |
+| `otp2clip messages [--limit <n>]` | 列出最近邮件的提取结果与置信度（排查"为什么没识别"） |
+| `otp2clip history [--hours <n>]` | 查看最近复制过的验证码留档（默认 72h） |
+| `otp2clip test [文本]` | 测试提取 + 写剪贴板（显示置信度） |
 | `otp2clip providers [key]` | 查看服务商预设与开通指引 |
-| `otp2clip doctor` | 检查配置 / 剪贴板 / IMAP 连通性 |
+| `otp2clip doctor` | 检查配置 / 密钥库 / 剪贴板 / IMAP 连通性 |
+| `otp2clip secret set\|list\|remove` | **加密保存凭证**（Win DPAPI / macOS Keychain / Linux 0600） |
 | `otp2clip install-service` | 安装开机自启（Win 启动项 / macOS launchd / Linux systemd） |
 | `otp2clip uninstall-service` | 移除开机自启 |
 
@@ -122,17 +126,21 @@ OTP2CLIP_SECRET=你的QQ邮箱授权码
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `accounts[]` | — | 账号数组：`provider`/`user`/`secret`（或 `oauth2`），可覆盖 `imap.host/port` |
+| `accounts[]` | — | 账号数组：`provider`/`user`/`secret`（或 `oauth2`），可覆盖 `imap.host/port`、`proxy` |
+| `accounts[].secret` | — | 明文，或 `"sec:<name>"` 引用加密密钥库（推荐，配合 `otp2clip secret set`） |
 | `clipboard` | `true` | 是否写剪贴板 |
 | `notify` | `false` | 是否弹桌面通知 |
 | `markSeen` | `false` | 是否把处理过的邮件标已读（默认不动邮箱；开启后命中未命中的都标） |
 | `maxAgeHours` | `24` | 只处理该时间窗内到达的邮件（防旧邮件/旧验证码误复制） |
 | `pollFallbackSeconds` | `60` | 无 IDLE 服务器的轮询间隔 |
+| `proxy` | — | 全局代理 `socks5://host:port` / `http://host:port`（账号级 `accounts[].proxy` 覆盖） |
 | `extract.extraPatterns` | `[]` | 自定义提取正则（优先级最高） |
 | `extract.excludePatterns` | `[]` | 自定义排除正则 |
 | `logFile` | `~/.otp2clip/otp2clip.log` | 日志路径 |
 
-提取策略：先跑"关键词锚定"高精度正则（主题优先，正文其次；支持中/英/德/法关键词；排除年份、金额、时长等噪音），全部失手再走邻域打分兜底。内置防误报词表：`tracking code`/`zip code`/`error code`/`promo code`/`serial code` 等非验证码语义自动跳过。单测见 `test/extract.test.js`。
+提取策略：关键词锚定高精度正则（主题优先；中/英/日/韩/西/葡/俄/德/法/意/荷/土 12+ 语种）→ claimer 圈走 URL/IP/日期/金额/电话等"属于别的东西"的 token → 防误报词表（`tracking code`/`zip code`/`error code`/`promo code`/`payment code` 等）→ 邻域打分兜底。每条命中带 `confidence` 置信度。单测见 `test/extract.test.js`。
+
+与同类工具（OpenOTP / OTPeek / PhoneLinkCode / Nylas CLI / CodeInbox 等）的逐项对比与差距分析见 **[docs/COMPARISON.md](docs/COMPARISON.md)**。
 
 ## 隐私与安全
 

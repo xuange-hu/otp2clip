@@ -4,13 +4,14 @@
       "name": "qq-main",
       "provider": "qq",
       "user": "123456789@qq.com",
-      "secret": "这里填 QQ 邮箱授权码"
+      "secret": "sec:qq-authcode"
     },
     {
       "name": "gmail",
       "provider": "gmail",
       "user": "me@gmail.com",
-      "secret": "这里填 16 位 App Password（无空格）"
+      "secret": "sec:gmail-app-password",
+      "proxy": "socks5://127.0.0.1:1080"
     },
     {
       "name": "outlook",
@@ -26,7 +27,7 @@
       "name": "company-mail",
       "provider": "custom",
       "user": "me@company.com",
-      "secret": "登录密码或专用密码",
+      "secret": "登录密码或专用密码（也可写 sec:<name> 引用加密密钥库）",
       "imap": { "host": "imap.company.com", "port": 993, "secure": true }
     }
   ],
@@ -39,5 +40,6 @@
   "markSeen": false,
   "maxAgeHours": 24,
   "pollFallbackSeconds": 60,
+  "proxy": "",
   "logFile": ""
 }

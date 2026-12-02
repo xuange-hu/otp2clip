@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PROVIDERS, guessProvider } from './providers.js';
+import { resolveSecretRef } from './secrets.js';
 
 export const HOME_DIR = path.join(os.homedir(), '.otp2clip');
 
@@ -49,7 +50,16 @@ function normalizeAccount(raw, idx) {
   const providerKey = raw.provider || guessProvider(user) || 'custom';
   const preset = PROVIDERS[providerKey] || PROVIDERS.custom;
 
-  const secret = raw.secret ?? raw.authCode ?? raw.appPassword ?? raw.password ?? null;
+  // "sec:<name>" 引用加密密钥库；普通字符串 / 明文直接使用
+  const rawSecret = raw.secret ?? raw.authCode ?? raw.appPassword ?? raw.password ?? null;
+  let secret = rawSecret;
+  if (typeof rawSecret === 'string' && rawSecret.startsWith('sec:')) {
+    try {
+      secret = resolveSecretRef(rawSecret, { pin: process.env.OTP2CLIP_PIN || undefined });
+    } catch (e) {
+      throw new Error(`账号 ${user}: ${e.message}`);
+    }
+  }
   const imap = {
     host: raw.imap?.host || preset.imap?.host || null,
     port: Number(raw.imap?.port || preset.imap?.port || 993),
@@ -70,6 +80,7 @@ function normalizeAccount(raw, idx) {
     imap,
     auth: raw.auth || preset.auth,
     markSeen: raw.markSeen, // undefined → 用全局配置
+    proxy: raw.proxy || null, // 账号级代理（socks5://… / http://…），覆盖全局
   };
 }
 
@@ -144,6 +155,7 @@ export function loadConfig({ configPath = null, envFile = null } = {}) {
     markSeen: cfg?.markSeen === true,
     maxAgeHours: Number(cfg?.maxAgeHours || 24),
     pollFallbackSeconds: Number(cfg?.pollFallbackSeconds || 60),
+    proxy: cfg?.proxy || process.env.OTP2CLIP_PROXY || null, // 全局代理（imapflow 原生 SOCKS/HTTP CONNECT）
     logFile: cfg?.logFile || path.join(HOME_DIR, 'otp2clip.log'),
     configFile: file,
   };

@@ -15,6 +15,7 @@ import { copyToClipboard } from './clipboard.js';
 import { notify } from './notify.js';
 import { refreshAccessToken } from './config.js';
 import { StateStore } from './state.js';
+import { appendHistory, pruneHistory } from './history.js';
 import * as logger from './log.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -41,6 +42,7 @@ async function session(acc, cfg, state) {
     auth,
     logger: false,
     socketTimeout: 0, // 长连接，不因空闲断开
+    proxy: acc.proxy || cfg.proxy || undefined,
     tls: { rejectUnauthorized: true },
   });
 
@@ -99,6 +101,8 @@ async function session(acc, cfg, state) {
       fs.mkdirSync(path.dirname(LAST_CODE_FILE), { recursive: true });
       fs.writeFileSync(LAST_CODE_FILE, `${hit.code}\n`, 'utf8');
     } catch { /* ignore */ }
+    appendHistory({ code: hit.code, account: acc2.name, from, subject });
+    pruneHistory();
 
     if (via) {
       logger.info(`✅ [${acc2.name}] 验证码 ${hit.code} → 剪贴板（${via}）｜${from}｜${subject.slice(0, 40)}`);
