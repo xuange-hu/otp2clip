@@ -110,13 +110,14 @@ OTP2CLIP_SECRET=你的QQ邮箱授权码
 | `accounts[]` | — | 账号数组：`provider`/`user`/`secret`（或 `oauth2`），可覆盖 `imap.host/port` |
 | `clipboard` | `true` | 是否写剪贴板 |
 | `notify` | `false` | 是否弹桌面通知 |
-| `markSeen` | `false` | 是否把处理过的邮件标已读（默认不动邮箱） |
+| `markSeen` | `false` | 是否把处理过的邮件标已读（默认不动邮箱；开启后命中未命中的都标） |
+| `maxAgeHours` | `24` | 只处理该时间窗内到达的邮件（防旧邮件/旧验证码误复制） |
 | `pollFallbackSeconds` | `60` | 无 IDLE 服务器的轮询间隔 |
 | `extract.extraPatterns` | `[]` | 自定义提取正则（优先级最高） |
 | `extract.excludePatterns` | `[]` | 自定义排除正则 |
 | `logFile` | `~/.otp2clip/otp2clip.log` | 日志路径 |
 
-提取策略：先跑"关键词锚定"高精度正则（主题优先，正文其次；支持中/英/德/法关键词；排除年份、金额、时长等噪音），全部失手再走邻域打分兜底。单测见 `test/extract.test.js`。
+提取策略：先跑"关键词锚定"高精度正则（主题优先，正文其次；支持中/英/德/法关键词；排除年份、金额、时长等噪音），全部失手再走邻域打分兜底。内置防误报词表：`tracking code`/`zip code`/`error code`/`promo code`/`serial code` 等非验证码语义自动跳过。单测见 `test/extract.test.js`。
 
 ## 隐私与安全
 

@@ -142,6 +142,7 @@ export function loadConfig({ configPath = null, envFile = null } = {}) {
     clipboard: cfg?.clipboard !== false,
     notify: cfg?.notify === true,
     markSeen: cfg?.markSeen === true,
+    maxAgeHours: Number(cfg?.maxAgeHours || 24),
     pollFallbackSeconds: Number(cfg?.pollFallbackSeconds || 60),
     logFile: cfg?.logFile || path.join(HOME_DIR, 'otp2clip.log'),
     configFile: file,
@@ -149,10 +150,13 @@ export function loadConfig({ configPath = null, envFile = null } = {}) {
 }
 
 /** OAuth2 access token 刷新（Google / Microsoft 标准 token endpoint） */
-export async function refreshAccessToken(oauth2) {
+export async function refreshAccessToken(oauth2, provider = '') {
   if (!oauth2?.refreshToken) return oauth2?.accessToken || null;
+  // 优先显式 tokenUrl；否则按 provider 判定（启发式猜 clientId 极不可靠）
+  const isMs = /^(outlook|hotmail|live|microsoft|office365|exchange)$/.test(provider)
+    || /microsoft|msal|outlook/i.test(oauth2.clientId || '');
   const tokenUrl = oauth2.tokenUrl
-    || (oauth2.clientId?.startsWith('0') || /microsoft|msal|outlook/i.test(oauth2.clientId || '')
+    || (isMs
       ? 'https://login.microsoftonline.com/common/oauth2/v2.0/token'
       : 'https://oauth2.googleapis.com/token');
   const body = new URLSearchParams({

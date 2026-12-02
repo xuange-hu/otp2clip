@@ -39,6 +39,10 @@ const UNIT_TAIL = new RegExp(`^\\s*(?:${NEG_AFTER})`);
 const YEAR_LIKE = /^(?:19|20)\d{2}$/;
 const TOKEN_RE = /[0-9A-Za-z]{4,8}(?![0-9A-Za-z])/g;
 
+// 「code」前紧跟这些修饰词时不是验证码（"tracking code: 123456""zip code: 100080"）
+const NEG_BEFORE = 'error|err|zip|postal|promo|promotional|coupon|discount|tracking|trace|order|serial|batch|voucher|ticket|booking|booking|flight|room|gate|platform|invoice|receipt|campaign|referral|reference|record|file|folder|page|line|item|product|model|version|region|country|reservation|appointment|account|member|student|employee|badge|parking|bus|train|seat|parcel|package|shipment|delivery|lot|consignment|loyalty|gift|prize|draw';
+const NEG_BEFORE_RE = new RegExp(`(?:^|[^0-9A-Za-z])(?:${NEG_BEFORE})\\s*$`, 'i');
+
 /**
  * 兜底打分：在关键词邻域内找最像验证码的 token。
  * 返回 { code, score } 或 null。
@@ -57,6 +61,7 @@ function fallbackScan(text) {
     const kwBefore = new RegExp(`(?:${KW})[^0-9A-Za-z]{0,12}$`, 'i').test(before);
     const kwAfter = new RegExp(`^(?:是|为|is)?\\s*(?:您的|你的|the|your)?\\s*(?:${KW})`, 'i').test(after);
     if (!kwBefore && !kwAfter) continue;
+    if (kwBefore && NEG_BEFORE_RE.test(before)) continue; // 「tracking code: 123456」不是验证码
 
     let score = 0;
     if (kwBefore) score += 4;
@@ -95,10 +100,16 @@ export function extractCode(subject, body, opts = {}) {
   for (const [source, text] of sources) {
     if (!text) continue;
     for (const re of patterns) {
-      const m = text.match(re);
+      re.lastIndex = 0;
+      const m = re.exec(text);
       if (m && m[1]) {
         const code = m[1].trim();
         if (YEAR_LIKE.test(code)) continue;
+        // 「tracking code: 123456」这类：code 关键词前有修饰词，不是验证码
+        const kwAt = m[0].search(/(?:code|pin|codice|passcode|码|password|otp|otc)/i);
+        const checks = [text.slice(Math.max(0, m.index - 32), m.index)];
+        if (kwAt > 0) checks.push(text.slice(Math.max(0, m.index + kwAt - 32), m.index + kwAt));
+        if (checks.some((seg) => NEG_BEFORE_RE.test(seg))) continue;
         if (excludes.some((x) => x.test(code) || x.test(m[0]))) continue;
         return { code, source, via: 'pattern' };
       }

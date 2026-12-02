@@ -61,7 +61,13 @@ function probe() {
     : process.platform === 'darwin' ? ['pbcopy']
       : ['wl-copy', 'xclip', 'xsel'];
   for (const c of candidates) {
-    if (run(c, process.platform === 'win32' && c === 'powershell.exe' ? ['-NoProfile', '-Command', 'exit'] : ['--version'], '')) return true;
+    // clip.exe 不认 --version（且传空输入会清空剪贴板），改用 where 探测存在性
+    const args = c === 'clip.exe' ? []
+      : c === 'powershell.exe' ? ['-NoProfile', '-Command', 'exit']
+        : ['--version'];
+    const cmd = c === 'clip.exe' ? 'where.exe' : c;
+    const finalArgs = c === 'clip.exe' ? ['clip.exe'] : args;
+    if (run(cmd, finalArgs, c === 'clip.exe' ? undefined : '')) return true;
   }
   return false;
 }

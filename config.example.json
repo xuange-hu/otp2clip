@@ -37,6 +37,7 @@
   "clipboard": true,
   "notify": true,
   "markSeen": false,
+  "maxAgeHours": 24,
   "pollFallbackSeconds": 60,
   "logFile": ""
 }

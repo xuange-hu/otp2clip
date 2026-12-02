@@ -22,7 +22,7 @@ const LAST_CODE_FILE = path.join(os.homedir(), '.otp2clip', 'last-code.txt');
 
 function buildAuth(acc) {
   if (acc.oauth2 && (acc.oauth2.accessToken || acc.oauth2.refreshToken)) {
-    return refreshAccessToken(acc.oauth2)
+    return refreshAccessToken(acc.oauth2, acc.provider)
       .then((accessToken) => ({ user: acc.user, accessToken }));
   }
   if (!acc.secret) {
@@ -53,14 +53,18 @@ async function session(acc, cfg, state) {
   logger.info(`[${acc.name}] 已连接 ${acc.imap.host}:${acc.imap.port}（${acc.user}）`);
 
   const lock = await client.getMailboxLock('INBOX');
+  // UIDVALIDITY 变化（服务器重建文件夹）时 UID 会复用，必须清空本地记账
+  state.ensureValidity(acc.id, client.mailbox?.uidValidity ?? null);
   const supportsIdle = client.capabilities.has('IDLE');
+  const since = new Date(Date.now() - (cfg.maxAgeHours || 24) * 3600 * 1000);
 
   async function drain() {
     if (draining) return draining;
     draining = (async () => {
       try {
-        const uids = await client.search({ seen: false }, { uid: true });
-        const todo = (uids || []).filter((u) => !state.seen(acc.id, u));
+        // 按时间窗搜（而不是 seen:false）：邮件在手机/网页端被读过也照常提取
+        const uids = await client.search({ since }, { uid: true });
+        const todo = (uids || []).filter((u) => !state.seen(acc.id, u)).sort((x, y) => x - y);
         if (todo.length === 0) return;
         for await (const msg of client.fetch(todo, { source: true }, { uid: true })) {
           if (msg.uid === undefined) continue;
@@ -70,10 +74,14 @@ async function session(acc, cfg, state) {
             const body = parsed.text || stripHtml(parsed.html || '');
             const hit = extractCode(subject, body, cfg.extract);
             state.mark(acc.id, msg.uid); // 无论是否命中都记账，避免重复扫描
-            if (!hit) continue;
-            deliver(acc, hit, subject, parsed);
+            if (hit) deliver(acc, hit, subject, parsed);
+            if (acc.markSeen ?? cfg.markSeen) {
+              // 仅在用户显式开启时回写已读（默认不动邮箱）
+              await client.messageFlagsAdd(msg.uid, ['\\Seen'], { uid: true }).catch(() => {});
+            }
           } catch (e) {
             logger.warn(`[${acc.name}] 解析 UID ${msg.uid} 失败: ${e.message}`);
+            state.mark(acc.id, msg.uid); // 坏信不重试，避免死循环
           }
         }
       } finally {

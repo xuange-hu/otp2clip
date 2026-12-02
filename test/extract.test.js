@@ -78,3 +78,53 @@ test('兜底打分：非常规格式', () => {
   const r = extractCode('', '系统生成的动态验证，编号 445566，用它完成登录。');
   if (r) assert.equal(r.code, '445566');
 });
+
+test('防误报：tracking code / zip code 不是验证码', () => {
+  assert.equal(extractCode('', 'Your tracking code: 123456 has been shipped.'), null);
+  assert.equal(extractCode('', 'zip code: 100080'), null);
+  assert.equal(extractCode('', 'Order code: 998877 is your receipt number.'), null);
+  assert.equal(extractCode('', 'promo code: SAVE20 for discount'), null);
+});
+
+test('防误报：error code / serial 不是验证码', () => {
+  assert.equal(extractCode('', 'error code: 0x80070005, please retry'), null);
+  assert.equal(extractCode('', 'serial code: AB123456'), null);
+});
+
+test('防误报不误伤：正常验证码仍提取', () => {
+  const r = extractCode('', 'Your verification code is 482913');
+  assert.equal(r.code, '482913');
+  const r2 = extractCode('', '使用 code: X7K2M9 登录');
+  assert.equal(r2.code, 'X7K2M9');
+});
+
+test('StateStore: UIDVALIDITY 变化清空记账', async () => {
+  const { StateStore } = await import('../src/state.js');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const f = path.join(os.tmpdir(), `otp2clip-test-state-${process.pid}.json`);
+  try {
+    const s1 = new StateStore(f);
+    s1.ensureValidity('acc1', 100);
+    s1.mark('acc1', 5);
+    assert.equal(s1.seen('acc1', 5), true);
+    // UIDVALIDITY 不变 → 记账保留
+    const s2 = new StateStore(f);
+    s2.ensureValidity('acc1', 100);
+    assert.equal(s2.seen('acc1', 5), true);
+    // UIDVALIDITY 变化 → 记账清空（新邮件不被旧 UID 吞掉）
+    s2.ensureValidity('acc1', 200);
+    assert.equal(s2.seen('acc1', 5), false);
+    // 旧格式兼容：纯数组 → 正常去重
+    fs.writeFileSync(f, JSON.stringify({ accounts: { legacy: [7, 8] } }), 'utf8');
+    const s3 = new StateStore(f);
+    assert.equal(s3.seen('legacy', 7), true);
+    s3.ensureValidity('legacy', 1);
+    assert.equal(s3.seen('legacy', 7), true); // 首次记录 validity 不清空
+    s3.ensureValidity('legacy', 2);
+    assert.equal(s3.seen('legacy', 7), false);
+  } finally {
+    try { fs.unlinkSync(f); } catch { /* ignore */ }
+  }
+});
