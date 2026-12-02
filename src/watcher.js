@@ -20,7 +20,7 @@ import * as logger from './log.js';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const LAST_CODE_FILE = path.join(os.homedir(), '.otp2clip', 'last-code.txt');
 
-function buildAuth(acc) {
+export function buildAuth(acc) {
   if (acc.oauth2 && (acc.oauth2.accessToken || acc.oauth2.refreshToken)) {
     return refreshAccessToken(acc.oauth2, acc.provider)
       .then((accessToken) => ({ user: acc.user, accessToken }));

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * otp2clip CLI — 把邮箱验证码自动复制到剪贴板
- * 命令：run | test | providers | doctor | install-service | uninstall-service
+ * 命令：run | get | test | providers | doctor | install-service | uninstall-service
  */
 import net from 'node:net';
 import tls from 'node:tls';
@@ -13,14 +13,17 @@ import { PROVIDERS, guessProvider } from '../src/providers.js';
 import { loadConfig, HOME_DIR } from '../src/config.js';
 import { installService, uninstallService } from '../src/service.js';
 import { runAll } from '../src/watcher.js';
+import { getLatestCode } from '../src/oneshot.js';
+import { acquireLock } from '../src/lock.js';
 
-const VERSION = '1.0.1';
+const VERSION = '1.1.0';
 
 function help() {
   console.log(`otp2clip v${VERSION} — 把邮箱验证码自动复制到剪贴板
 
 用法:
-  otp2clip run                       启动监听（默认命令）
+  otp2clip run                       启动监听（默认命令；配置未就绪时每 60s 自动重试）
+  otp2clip get [--raw]               取最近一个验证码并复制（--raw 只输出码本身，供脚本/CI）
   otp2clip test [邮件文本...]         测试提取 + 写剪贴板（不连邮箱）
   otp2clip providers [服务商key]      查看内置服务商 / 开通指引
   otp2clip doctor                    检查配置、剪贴板、IMAP 连通性
@@ -117,16 +120,71 @@ async function cmdDoctor() {
   return problems.length ? 1 : 0;
 }
 
-async function cmdRun() {
+async function cmdGet(argv) {
+  const raw = argv.includes('--raw');
   let cfg;
   try {
     cfg = loadConfig({});
   } catch (e) {
     console.error(`配置错误: ${e.message}`);
-    console.error('快速上手: 复制 config.example.json 为 config.json 填入账号，或看 README「快速开始」');
     return 1;
   }
+  const acc = cfg.accounts[0]; // 多账号取第一个；后续可加 --account 选择
+  try {
+    const hit = await getLatestCode(acc, cfg);
+    if (!hit) {
+      if (raw) return 3;
+      console.error(`[${acc.name}] 最近 ${cfg.maxAgeHours}h 内没有找到验证码邮件`);
+      return 3;
+    }
+    if (raw) {
+      process.stdout.write(hit.code + '\n');
+      return 0;
+    }
+    const via = copyToClipboard(hit.code);
+    console.log(`验证码: ${hit.code}｜${hit.from}｜${hit.subject.slice(0, 40)}`);
+    console.log(via ? `✅ 已写入剪贴板（${via}）` : '⚠️ 剪贴板写入失败，仅显示');
+    return 0;
+  } catch (e) {
+    console.error(`取码失败: ${e.message}`);
+    return 2;
+  }
+}
+
+/** run 的配置等待：未配置时每 60s 重试，便于"先装服务后填凭证" */
+function loadConfigWithWait() {
+  const tryOnce = () => {
+    try {
+      return { cfg: loadConfig({}) };
+    } catch (e) {
+      return { err: e };
+    }
+  };
+  let { cfg, err } = tryOnce();
+  if (cfg) return Promise.resolve(cfg);
+  console.error(`配置未就绪: ${err.message}`);
+  console.error('每 60 秒自动重试——填好 config.json / .env 无需重启即生效');
+  return new Promise((resolve) => {
+    const timer = setInterval(() => {
+      ({ cfg, err } = tryOnce());
+      if (cfg) {
+        clearInterval(timer);
+        console.log('✅ 配置已就绪，开始监听');
+        resolve(cfg);
+      }
+    }, 60000);
+  });
+}
+
+async function cmdRun() {
+  const cfg = await loadConfigWithWait();
   fs.mkdirSync(HOME_DIR, { recursive: true });
+  try {
+    acquireLock();
+  } catch (e) {
+    console.error(e.message);
+    return 1;
+  }
   runAll(cfg);
   console.log('按 Ctrl+C 停止');
   await new Promise(() => {}); // 永驻
@@ -137,6 +195,7 @@ async function main() {
   const [cmd = 'run', ...argv] = process.argv.slice(2);
   switch (cmd) {
     case 'run': return cmdRun();
+    case 'get': return cmdGet(argv);
     case 'test': return cmdTest(argv);
     case 'providers': return cmdProviders(argv);
     case 'doctor': return cmdDoctor();

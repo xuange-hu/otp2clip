@@ -1,10 +1,24 @@
 # otp2clip 📩→📋
 
+[![CI](https://github.com/xuange-hu/otp2clip/actions/workflows/ci.yml/badge.svg)](https://github.com/xuange-hu/otp2clip/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Node](https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg)](https://nodejs.org/)
+
 > **把邮箱验证码自动复制到剪贴板。** 邮件一到，Ctrl+V 直接粘贴。
 >
 > *Auto-copy email verification codes (OTP) to your clipboard — works with QQ Mail, Gmail, 163, Outlook, iCloud and any IMAP server.*
 
 无需打开任何邮箱网页或邮件客户端：本工具自己就是一个常驻后台的只读迷你邮件客户端，收到验证码邮件即提取码值并写入系统剪贴板。
+
+```mermaid
+flowchart LR
+    A[发件方网站/App] -->|验证码邮件| B[(邮箱服务器<br/>IMAP)]
+    B -->|IDLE 推送 / 轮询| C[otp2clip<br/>后台常驻]
+    C --> D[提取引擎<br/>关键词锚定 + 打分兜底]
+    D --> E[系统剪贴板]
+    E --> F[任意输入框 Ctrl+V]
+    D -.-> G[桌面通知 / last-code.txt]
+```
 
 ## 特性
 
@@ -96,7 +110,8 @@ OTP2CLIP_SECRET=你的QQ邮箱授权码
 
 | 命令 | 作用 |
 |---|---|
-| `otp2clip run` | 启动监听（默认） |
+| `otp2clip run` | 启动监听（默认；配置未就绪时每 60s 自动重试） |
+| `otp2clip get [--raw]` | 一次性取最近一个验证码并复制（`--raw` 只输出码，供脚本/CI） |
 | `otp2clip test [文本]` | 测试提取 + 写剪贴板 |
 | `otp2clip providers [key]` | 查看服务商预设与开通指引 |
 | `otp2clip doctor` | 检查配置 / 剪贴板 / IMAP 连通性 |
