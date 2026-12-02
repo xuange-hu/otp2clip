@@ -33,5 +33,24 @@
   },
   "engines": {
     "node": ">=18"
+  },
+  "files": [
+    "bin",
+    "src",
+    "docs",
+    "config.example.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xuange-hu/otp2clip.git"
+  },
+  "bugs": {
+    "url": "https://github.com/xuange-hu/otp2clip/issues"
+  },
+  "homepage": "https://github.com/xuange-hu/otp2clip#readme",
+  "publishConfig": {
+    "access": "public"
   }
 }
