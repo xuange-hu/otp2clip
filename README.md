@@ -96,7 +96,7 @@ OTP2CLIP_SECRET=你的QQ邮箱授权码
 | **OAuth2 token** | Gmail、Outlook（微软已停用普通密码登录 IMAP） | 浏览器授权一次，工具持有可撤销的 token |
 | **登录密码** | 自建 / 部分企业邮箱 | 按服务器要求，有些也提供"客户端专用密码" |
 
-以 QQ 邮箱为例：设置 → 账户 → 开启 IMAP/SMTP 服务 → 手机发条短信 → 得到**授权码**。这个码只能收发邮件，不能登录你的 QQ、不能改密码，泄露了随时可以重新生成使其作废。完整图文路径见 [docs/PROVIDERS.md](docs/PROVIDERS.md)。
+以 QQ 邮箱为例：设置 → 账户 → 开启 IMAP/SMTP 服务 → 手机发条短信 → 得到**授权码**。这个码只能收发邮件，不能登录你的 QQ、不能改密码，泄露了随时可以重新生成使其作废。**每一步点哪里**见 [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md)（零基础走查式教程），权限模型与全部服务商速查见 [docs/PROVIDERS.md](docs/PROVIDERS.md)。
 
 ### 2. 支持哪些邮箱？能不能再多点？
 
