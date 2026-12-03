@@ -157,6 +157,15 @@ OTP2CLIP_SECRET=你的QQ邮箱授权码
 
 与同类工具（OpenOTP / OTPeek / PhoneLinkCode / Nylas CLI / CodeInbox 等）的逐项对比与差距分析见 **[docs/COMPARISON.md](docs/COMPARISON.md)**。
 
+## Android 手机版（android/）
+
+手机上也能抄码：Android 原生应用，手机**直连 IMAP** 收验证码（不依赖电脑、不依赖微信），通知点按即复制到手机剪贴板。
+
+- **架构**：`android/core` 纯 JVM 模块（自研最小 IMAP4rev1/TLS 客户端 + MIME 解析 + 提取引擎 Kotlin 移植）+ `android/app`（前台服务 IDLE 长连接、高优先级通知一键复制、开机自启、15 分钟保底轮询）
+- **特性**：8 个服务商预设 + 自定义 IMAP；UIDVALIDITY 感知去重；时间窗补取（错过的码开机自动捡回）；提取引擎与桌面版同源（同一套正则与防误报词表）
+- **构建**：`cd android && gradle :core:test :app:assembleDebug`（需 JDK 17 + Android SDK 35，产物 `app/build/outputs/apk/debug/app-debug.apk`）；或直接用 Android Studio 打开 `android/` 目录
+- **开通授权码**：与桌面版同一套（[docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md)），App 内「账号设置」页也内置了每家的获取路径提示
+
 ## 隐私与安全
 
 - 凭证只存本地 `config.json` / `.env`（已 gitignore），建议 `chmod 600`

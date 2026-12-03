@@ -5,3 +5,14 @@ config.json
 .otp2clip-state.json
 scripts/otp2clip-hidden.vbs
 .DS_Store
+
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/core/build/
+android/local.properties
+android/.idea/
+android/captures/
+*.apk
+*.aab

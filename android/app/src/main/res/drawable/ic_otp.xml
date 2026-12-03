@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 信封 -->
+    <path
+        android:fillColor="#4F6BED"
+        android:pathData="M2,5 h20 v14 h-20 z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M2,5 L12,13 L22,5" />
+    <!-- 钥匙孔 -->
+    <path
+        android:fillColor="#FFD166"
+        android:pathData="M17.5,10.5 a1.8,1.8 0 1,1 0.01,0 z M16.8,12.6 h1.4 v3 h-1.4 z" />
+</vector>

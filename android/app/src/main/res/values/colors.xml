@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="seed">#4F6BED</color>
+    <color name="code_bg">#101426</color>
+    <color name="code_fg">#F5F7FF</color>
+</resources>
