@@ -28,6 +28,7 @@ flowchart LR
 - **关机补漏**：错过的验证码，开机连上即自动补抓
 - **零上传**：凭证与邮件只在本机，无任何云端中转
 - **最小权限**：默认只读（BODY.PEEK 语义），不标记已读、不删信、不发信
+- **图形控制面板**：`otp2clip ui` 本地 Web 面板（暗色玻璃拟态）——账号向导、验证码历史、提取试玩、偏好设置、SSE 实时推送
 - **跨平台**：Windows / macOS / Linux，一条命令装成开机自启
 - **可扩展**：加一个服务商 = 加一条配置记录，欢迎 PR
 
@@ -37,7 +38,10 @@ flowchart LR
 # 1. 安装（需要 Node.js ≥ 18）
 npm install          # 国内网络可加 --registry=https://registry.npmmirror.com
 
-# 2. 配置账号（二选一）
+# 2. 打开控制面板（推荐入口——向导里填账号即可，无需手改配置文件）
+node bin/otp2clip.js ui
+
+# 2b. 或手动配置（二选一）
 cp config.example.json config.json   # 多账号用 config.json
 cp .env.example .env                 # 单账号用 .env
 
@@ -124,6 +128,7 @@ OTP2CLIP_SECRET=你的QQ邮箱授权码
 | `otp2clip ingest [--port <n>]` | **短信桥接**：本机 HTTP 摄入口（127.0.0.1），手机转发器 POST 即进同管线 |
 | `otp2clip tray` | 系统托盘（气泡提示 + 右键菜单，Windows） |
 | `otp2clip hotkey install\|uninstall` | 全局热键 Ctrl+Alt+V 重贴最近验证码（Windows） |
+| `otp2clip ui [--port <n>] [--no-open]` | **本地控制面板**（http://127.0.0.1:8765）——账号向导 / 历史 / 提取试玩 / 设置 / 实时推送 |
 | `otp2clip install-service` | 安装开机自启（Win 启动项 / macOS launchd / Linux systemd） |
 | `otp2clip uninstall-service` | 移除开机自启 |
 

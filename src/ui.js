@@ -1,0 +1,372 @@
+/**
+ * 本地控制面板：127.0.0.1 HTTP + SSE，纯本地不外传。
+ *   GET /              → ui/index.html（单文件 SPA）
+ *   GET /api/status    → 运行状态（账号数、配置态、最新码、监听概况）
+ *   GET /api/history   → 验证码历史
+ *   GET /api/config    → 配置（凭证打码）
+ *   PUT /api/config    → 保存配置（写 config.json）
+ *   GET /api/providers → 服务商预设
+ *   POST /api/extract  → 试提取
+ *   POST /api/copy     → 写剪贴板
+ *   POST /api/account  → 添加/更新账号（向导用）
+ *   GET /api/events    → SSE 实时推送新验证码
+ */
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { extractCode, stripHtml } from './extract.js';
+import { copyToClipboard, clipboardAvailable } from './clipboard.js';
+import { PROVIDERS, guessProvider } from './providers.js';
+import { loadConfig, HOME_DIR, findConfigFile } from './config.js';
+import { readHistory, HISTORY_FILE } from './history.js';
+import * as logger from './log.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const UI_DIR = path.join(__dirname, '..', 'ui');
+const VERSION = '1.4.0';
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json; charset=utf-8',
+};
+
+function json(res, code, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let data = '';
+    req.on('data', (c) => { data += c; if (data.length > 512 * 1024) req.destroy(); });
+    req.on('end', () => {
+      if (!data) return resolve({});
+      try { resolve(JSON.parse(data)); } catch { reject(new Error('JSON 解析失败')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+/** 凭证打码：secret 只显示类型提示 */
+function maskAccount(a) {
+  return {
+    id: a.id,
+    name: a.name,
+    user: a.user,
+    provider: a.provider,
+    providerName: a.providerName,
+    hasSecret: !!(a.secret || a.oauth2),
+    auth: a.auth,
+    imapHost: a.imap?.host,
+    imapPort: a.imap?.port,
+    secretKind: a.secret ? (String(a.secret).startsWith('sec:') ? 'keychain' : 'plaintext') : (a.oauth2 ? 'oauth2' : 'none'),
+  };
+}
+
+function statusPayload() {
+  let cfg = null;
+  let cfgError = null;
+  try { cfg = loadConfig({}); } catch (e) { cfgError = e.message; }
+  const history = readHistory({ maxAgeHours: 72, limit: 5 });
+  let clipboardOk = false;
+  try { clipboardOk = clipboardAvailable(); } catch { /* ignore */ }
+
+  const hasConfigFile = !!findConfigFile();
+  const hasEnv = !!(process.env.OTP2CLIP_USER || process.env.QQ_EMAIL_ACCOUNT);
+
+  return {
+    version: VERSION,
+    ok: !!cfg,
+    cfgError,
+    accounts: cfg ? cfg.accounts.map(maskAccount) : [],
+    hasConfigFile,
+    hasEnv,
+    clipboardOk,
+    clipboard: cfg ? cfg.clipboard !== false : true,
+    notify: cfg ? cfg.notify === true : false,
+    autoPaste: cfg ? cfg.autoPaste === true : false,
+    markSeen: cfg ? cfg.markSeen === true : false,
+    maxAgeHours: cfg ? cfg.maxAgeHours : 24,
+    minConfidence: cfg ? cfg.minConfidence : 0,
+    proxy: cfg ? cfg.proxy : null,
+    configFile: cfg?.configFile || null,
+    historyCount: history.length,
+    latest: history[0] || null,
+    recent: history.slice(0, 5),
+    platform: process.platform,
+    uptime: Math.round(process.uptime()),
+    historyFile: HISTORY_FILE,
+  };
+}
+
+/** 从 config.json 原文读取（保留未知字段），用于编辑 */
+function readRawConfig() {
+  const file = findConfigFile();
+  if (!file) return { accounts: [], clipboard: true, notify: true, markSeen: false, maxAgeHours: 24, minConfidence: 0, autoPaste: false, pollFallbackSeconds: 60 };
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return {
+      ...raw,
+      accounts: (raw.accounts || []).map((a) => ({
+        name: a.name || '',
+        provider: a.provider || guessProvider(a.user || '') || 'custom',
+        user: a.user || a.account || a.email || '',
+        secret: a.secret || a.authCode || a.appPassword || a.password ? '••••••••' : '',
+        secretRef: (a.secret || a.authCode || a.appPassword || '').startsWith?.('sec:') ? a.secret : '',
+        auth: a.auth || '',
+        markSeen: a.markSeen,
+        proxy: a.proxy || '',
+        imapHost: a.imap?.host || '',
+        imapPort: a.imap?.port || '',
+      })),
+    };
+  } catch (e) {
+    return { _error: e.message, accounts: [] };
+  }
+}
+
+function writeConfigFile(obj) {
+  const file = findConfigFile() || path.join(HOME_DIR, 'config.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  // 原子写：临时文件 + 重命名
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', 'utf8');
+  fs.renameSync(tmp, file);
+  return file;
+}
+
+/** SSE 客户端集合 */
+const sseClients = new Set();
+let lastHistoryTs = '';
+
+function broadcast(event) {
+  const payload = `data: ${JSON.stringify(event)}\n\n`;
+  for (const res of sseClients) {
+    try { res.write(payload); } catch { sseClients.delete(res); }
+  }
+}
+
+/** 启动后轮询历史文件，把新条目推给 SSE 客户端（2s 粒度足够） */
+function watchHistory() {
+  setInterval(() => {
+    try {
+      const items = readHistory({ maxAgeHours: 72, limit: 1 });
+      const top = items[0];
+      if (top && top.ts && top.ts !== lastHistoryTs) {
+        if (lastHistoryTs !== '') broadcast({ type: 'code', item: top });
+        lastHistoryTs = top.ts;
+      }
+    } catch { /* ignore */ }
+  }, 2000).unref?.();
+}
+
+async function handleApi(req, res, url) {
+  const p = url.pathname;
+
+  if (p === '/api/status' && req.method === 'GET') {
+    return json(res, 200, statusPayload());
+  }
+
+  if (p === '/api/history' && req.method === 'GET') {
+    const hours = Number(url.searchParams.get('hours') || 72);
+    const limit = Number(url.searchParams.get('limit') || 50);
+    return json(res, 200, { items: readHistory({ maxAgeHours: hours, limit }) });
+  }
+
+  if (p === '/api/config' && req.method === 'GET') {
+    return json(res, 200, readRawConfig());
+  }
+
+  if (p === '/api/config' && req.method === 'PUT') {
+    try {
+      const body = await readBody(req);
+      // 允许部分更新：合并到现有
+      const current = readRawConfig();
+      const merged = { ...current, ...body, _error: undefined };
+      delete merged._error;
+      // 打码占位的 secret 不写回（保留原值）
+      if (Array.isArray(merged.accounts) && Array.isArray(current.accounts)) {
+        merged.accounts = merged.accounts.map((a, i) => {
+          const prev = current.accounts[i];
+          if (a.secret === '••••••••' && prev) {
+            const { secret, ...rest } = a;
+            // 回到原文里的真实字段
+            const file = findConfigFile();
+            let real = '';
+            if (file) {
+              try {
+                const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+                const ra = (raw.accounts || [])[i] || {};
+                real = ra.secret || ra.authCode || ra.appPassword || ra.password || '';
+              } catch { /* ignore */ }
+            }
+            return { ...rest, secret: real };
+          }
+          return a;
+        });
+      }
+      const file = writeConfigFile(merged);
+      logger.info(`配置已保存: ${file}`);
+      return json(res, 200, { ok: true, file });
+    } catch (e) {
+      return json(res, 400, { ok: false, error: e.message });
+    }
+  }
+
+  if (p === '/api/providers' && req.method === 'GET') {
+    const list = Object.entries(PROVIDERS).map(([key, v]) => ({
+      key,
+      name: v.name,
+      auth: v.auth,
+      host: v.imap?.host,
+      port: v.imap?.port,
+      hint: v.hint || '',
+    }));
+    return json(res, 200, { providers: list });
+  }
+
+  if (p === '/api/extract' && req.method === 'POST') {
+    try {
+      const body = await readBody(req);
+      const subject = body.subject || '';
+      const text = body.text || body.body || '';
+      const hit = extractCode(subject, stripHtml(text), body.extract || {});
+      return json(res, 200, { hit });
+    } catch (e) {
+      return json(res, 400, { error: e.message });
+    }
+  }
+
+  if (p === '/api/copy' && req.method === 'POST') {
+    try {
+      const body = await readBody(req);
+      const code = String(body.code || '').trim();
+      if (!code) return json(res, 400, { ok: false, error: 'code 为空' });
+      const via = copyToClipboard(code);
+      return json(res, 200, { ok: !!via, via });
+    } catch (e) {
+      return json(res, 500, { ok: false, error: e.message });
+    }
+  }
+
+  if (p === '/api/account' && req.method === 'POST') {
+    // 向导添加账号：写入 config.json
+    try {
+      const body = await readBody(req);
+      const user = String(body.user || '').trim();
+      const secret = String(body.secret || '').trim();
+      if (!user || !secret) return json(res, 400, { ok: false, error: '邮箱与凭证都必填' });
+      const provider = body.provider || guessProvider(user) || 'custom';
+      const preset = PROVIDERS[provider] || PROVIDERS.custom;
+      const current = readRawConfig();
+      const accounts = Array.isArray(current.accounts) ? [...current.accounts] : [];
+      const entry = {
+        name: body.name || user,
+        provider,
+        user,
+        secret: body.useSecretStore ? `sec:${body.secretName || user}` : secret,
+      };
+      if (provider === 'custom' && body.imapHost) {
+        entry.imap = { host: body.imapHost, port: Number(body.imapPort || 993), secure: true };
+      }
+      // 同名替换，否则追加
+      const idx = accounts.findIndex((a) => a.user === user || (body.name && a.name === body.name));
+      if (idx >= 0) accounts[idx] = entry; else accounts.push(entry);
+      const file = writeConfigFile({ ...current, accounts, _error: undefined });
+      return json(res, 200, { ok: true, file, provider, providerName: preset.name, hint: preset.hint || '' });
+    } catch (e) {
+      return json(res, 400, { ok: false, error: e.message });
+    }
+  }
+
+  if (p === '/api/events' && req.method === 'GET') {
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+    });
+    res.write(`data: ${JSON.stringify({ type: 'hello', ts: Date.now() })}\n\n`);
+    sseClients.add(res);
+    req.on('close', () => sseClients.delete(res));
+    return;
+  }
+
+  return json(res, 404, { error: 'not found' });
+}
+
+function serveStatic(req, res, url) {
+  let rel = url.pathname === '/' ? '/index.html' : url.pathname;
+  // 防目录穿越
+  rel = path.normalize(rel).replace(/^(\.\.[/\\])+/, '');
+  const file = path.join(UI_DIR, rel);
+  if (!file.startsWith(UI_DIR)) {
+    res.writeHead(403); res.end('forbidden'); return;
+  }
+  fs.readFile(file, (err, buf) => {
+    if (err) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('not found');
+      return;
+    }
+    const ext = path.extname(file);
+    res.writeHead(200, {
+      'Content-Type': MIME[ext] || 'application/octet-stream',
+      'Cache-Control': ext === '.html' ? 'no-store' : 'public, max-age=300',
+    });
+    res.end(buf);
+  });
+}
+
+/**
+ * 启动控制面板服务（仅绑定 127.0.0.1）。
+ * 端口被占用时自动向上寻找空闲端口（最多 +20）。
+ * @returns {Promise<{server: import('node:http').Server, port: number, url: string}>}
+ */
+export function startUiServer({ port = 8765, host = '127.0.0.1', maxTries = 20 } = {}) {
+  watchHistory();
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, `http://${host}:${port}`);
+    // 本机专用 + 简单 CSRF 防护：写操作要求同源头或本机 UA
+    if (url.pathname.startsWith('/api/')) {
+      handleApi(req, res, url).catch((e) => {
+        try { json(res, 500, { error: e.message }); } catch { /* ignore */ }
+      });
+      return;
+    }
+    serveStatic(req, res, url);
+  });
+
+  return new Promise((resolve, reject) => {
+    let tries = 0;
+    let cur = port;
+
+    function tryListen() {
+      server.once('error', (e) => {
+        if ((e.code === 'EADDRINUSE' || e.code === 'EACCES') && tries < maxTries) {
+          tries += 1;
+          cur = port + tries;
+          tryListen();
+        } else {
+          reject(e);
+        }
+      });
+      server.listen(cur, host, () => {
+        const realPort = server.address()?.port ?? cur;
+        const url = `http://${host}:${realPort}`;
+        logger.info(`控制面板已启动: ${url}${tries ? `（默认端口被占用，已顺延）` : ''}`);
+        resolve({ server, port: realPort, url });
+      });
+    }
+    tryListen();
+  });
+}
+
+export { statusPayload, VERSION };

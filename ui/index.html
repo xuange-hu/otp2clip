@@ -1,0 +1,704 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>otp2clip · 验证码控制面板</title>
+<style>
+:root {
+  --bg: #0b0f1a;
+  --bg2: #0f1526;
+  --surface: rgba(22, 30, 48, 0.72);
+  --surface-solid: #16203a;
+  --border: rgba(148, 163, 184, 0.14);
+  --text: #e8eefc;
+  --muted: #8b9bb8;
+  --accent: #6d7cff;
+  --accent2: #9b6dff;
+  --accent-grad: linear-gradient(135deg, #6d7cff 0%, #9b6dff 100%);
+  --ok: #2dd4a7;
+  --warn: #f5a623;
+  --danger: #ff6b7a;
+  --shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+  --radius: 18px;
+  --mono: "Cascadia Code", "JetBrains Mono", Consolas, "SF Mono", monospace;
+}
+[data-theme="light"] {
+  --bg: #eef2f9;
+  --bg2: #e4eaf5;
+  --surface: rgba(255, 255, 255, 0.82);
+  --surface-solid: #ffffff;
+  --border: rgba(30, 41, 59, 0.10);
+  --text: #16203a;
+  --muted: #5b6b86;
+  --shadow: 0 12px 32px rgba(30, 50, 100, 0.12);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body {
+  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  background:
+    radial-gradient(1200px 600px at 10% -10%, rgba(109,124,255,0.18), transparent 60%),
+    radial-gradient(900px 500px at 100% 0%, rgba(155,109,255,0.14), transparent 55%),
+    var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+.wrap { max-width: 1080px; margin: 0 auto; padding: 28px 22px 80px; }
+
+/* ── 顶栏 ── */
+header {
+  display: flex; align-items: center; gap: 14px; margin-bottom: 26px;
+}
+.logo {
+  width: 46px; height: 46px; border-radius: 14px; background: var(--accent-grad);
+  display: grid; place-items: center; font-size: 22px; box-shadow: 0 8px 24px rgba(109,124,255,0.35);
+}
+.brand h1 { font-size: 20px; font-weight: 700; letter-spacing: 0.2px; }
+.brand p { font-size: 12.5px; color: var(--muted); }
+.spacer { flex: 1; }
+.pill {
+  display: inline-flex; align-items: center; gap: 7px; padding: 7px 13px;
+  border-radius: 999px; font-size: 12.5px; font-weight: 600;
+  background: var(--surface); border: 1px solid var(--border); backdrop-filter: blur(12px);
+}
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px rgba(45,212,167,0.22); }
+.dot.off { background: var(--muted); box-shadow: none; }
+.dot.warn { background: var(--warn); box-shadow: 0 0 0 3px rgba(245,166,35,0.2); }
+.icon-btn {
+  width: 40px; height: 40px; border-radius: 12px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); cursor: pointer; font-size: 17px;
+  display: grid; place-items: center; transition: transform .15s, background .15s;
+}
+.icon-btn:hover { transform: translateY(-1px); background: var(--surface-solid); }
+
+/* ── 大卡 ── */
+.hero {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 28px 30px; box-shadow: var(--shadow); backdrop-filter: blur(16px);
+  position: relative; overflow: hidden; margin-bottom: 18px;
+}
+.hero::before {
+  content: ""; position: absolute; inset: 0 auto 0 0; width: 5px;
+  background: var(--accent-grad);
+}
+.hero-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.eyebrow { font-size: 12px; letter-spacing: 1.6px; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+.code-row { display: flex; align-items: center; gap: 18px; margin: 14px 0 8px; flex-wrap: wrap; }
+.code {
+  font-family: var(--mono); font-size: 52px; font-weight: 700; letter-spacing: 6px;
+  background: var(--accent-grad); -webkit-background-clip: text; background-clip: text;
+  color: transparent; line-height: 1.15; min-height: 62px;
+}
+.code.empty { background: none; color: var(--muted); font-size: 22px; letter-spacing: 1px; }
+.copy-btn {
+  padding: 11px 20px; border-radius: 12px; border: none; cursor: pointer;
+  background: var(--accent-grad); color: #fff; font-size: 14.5px; font-weight: 700;
+  box-shadow: 0 8px 22px rgba(109,124,255,0.35); transition: transform .15s, filter .15s;
+}
+.copy-btn:hover { transform: translateY(-1px); filter: brightness(1.06); }
+.copy-btn:active { transform: scale(0.97); }
+.copy-btn.ghost {
+  background: transparent; color: var(--text); border: 1px solid var(--border); box-shadow: none;
+}
+.meta { display: flex; gap: 16px; flex-wrap: wrap; color: var(--muted); font-size: 13px; margin-top: 6px; }
+.meta b { color: var(--text); font-weight: 600; }
+
+/* ── 栅格 ── */
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 18px; }
+.stat {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+  padding: 16px 18px; backdrop-filter: blur(12px);
+}
+.stat .k { font-size: 12px; color: var(--muted); font-weight: 600; letter-spacing: .4px; }
+.stat .v { font-size: 24px; font-weight: 750; margin-top: 4px; }
+.stat .v small { font-size: 12px; color: var(--muted); font-weight: 500; margin-left: 4px; }
+
+/* ── 标签页 ── */
+.tabs { display: flex; gap: 6px; margin: 22px 0 16px; flex-wrap: wrap; }
+.tab {
+  padding: 10px 18px; border-radius: 12px; border: 1px solid transparent;
+  background: transparent; color: var(--muted); font-size: 14px; font-weight: 650;
+  cursor: pointer; transition: all .18s;
+}
+.tab:hover { color: var(--text); background: var(--surface); }
+.tab.on { color: #fff; background: var(--accent-grad); border-color: transparent; box-shadow: 0 8px 20px rgba(109,124,255,0.3); }
+
+.panel {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 22px; backdrop-filter: blur(14px); box-shadow: var(--shadow);
+  display: none;
+}
+.panel.on { display: block; animation: fade .22s ease; }
+@keyframes fade { from { opacity: 0; transform: translateY(6px);} to { opacity: 1; transform: none;} }
+
+/* ── 列表 ── */
+.item {
+  display: flex; align-items: center; gap: 14px; padding: 14px 16px;
+  border-radius: 14px; border: 1px solid var(--border); margin-bottom: 10px;
+  background: rgba(255,255,255,0.02); transition: border-color .15s, transform .15s;
+}
+[data-theme="light"] .item { background: rgba(30,50,100,0.03); }
+.item:hover { border-color: rgba(109,124,255,0.45); transform: translateY(-1px); }
+.item .c {
+  font-family: var(--mono); font-size: 22px; font-weight: 700; letter-spacing: 2px;
+  min-width: 110px; color: var(--text);
+}
+.item .info { flex: 1; min-width: 0; }
+.item .info .t { font-size: 13.5px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item .info .s { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.btn-s {
+  padding: 8px 14px; border-radius: 10px; border: 1px solid var(--border);
+  background: transparent; color: var(--text); font-size: 12.5px; font-weight: 650; cursor: pointer;
+  transition: all .15s;
+}
+.btn-s:hover { background: var(--accent); color: #fff; border-color: transparent; }
+
+/* ── 表单 ── */
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field.full { grid-column: 1 / -1; }
+label { font-size: 12.5px; font-weight: 650; color: var(--muted); letter-spacing: .3px; }
+input, select, textarea {
+  padding: 11px 14px; border-radius: 12px; border: 1px solid var(--border);
+  background: var(--bg2); color: var(--text); font-size: 14px; outline: none;
+  transition: border-color .15s, box-shadow .15s;
+}
+[data-theme="light"] input, [data-theme="light"] select, [data-theme="light"] textarea {
+  background: #fff; border-color: rgba(30,41,59,0.14);
+}
+input:focus, select:focus, textarea:focus {
+  border-color: var(--accent); box-shadow: 0 0 0 3px rgba(109,124,255,0.22);
+}
+textarea { min-height: 120px; resize: vertical; font-family: var(--mono); font-size: 13px; }
+.row-actions { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+.btn {
+  padding: 12px 22px; border-radius: 12px; border: none; cursor: pointer;
+  font-size: 14px; font-weight: 700; transition: transform .15s, filter .15s;
+}
+.btn.primary { background: var(--accent-grad); color: #fff; box-shadow: 0 8px 22px rgba(109,124,255,0.32); }
+.btn.primary:hover { transform: translateY(-1px); filter: brightness(1.05); }
+.btn.ghost { background: transparent; color: var(--text); border: 1px solid var(--border); }
+.btn.ghost:hover { background: var(--surface-solid); }
+
+/* ── 开关 ── */
+.switch-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 13px 4px; border-bottom: 1px solid var(--border);
+}
+.switch-row:last-child { border-bottom: none; }
+.switch-row .txt .n { font-size: 14px; font-weight: 650; }
+.switch-row .txt .d { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.sw {
+  width: 46px; height: 26px; border-radius: 999px; background: rgba(148,163,184,0.35);
+  border: none; cursor: pointer; position: relative; transition: background .18s; flex-shrink: 0;
+}
+.sw::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px;
+  border-radius: 50%; background: #fff; transition: transform .18s;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.25);
+}
+.sw.on { background: var(--accent); }
+.sw.on::after { transform: translateX(20px); }
+
+/* ── 结果区 / 提示 ── */
+.result {
+  margin-top: 14px; padding: 14px 16px; border-radius: 12px; font-size: 13.5px;
+  background: rgba(45,212,167,0.12); border: 1px solid rgba(45,212,167,0.3); color: var(--text);
+  display: none; white-space: pre-wrap; word-break: break-all;
+}
+.result.err { background: rgba(255,107,122,0.12); border-color: rgba(255,107,122,0.35); }
+.result.show { display: block; animation: fade .2s ease; }
+
+.toast-host { position: fixed; right: 22px; bottom: 22px; display: flex; flex-direction: column; gap: 10px; z-index: 99; }
+.toast {
+  padding: 13px 18px; border-radius: 14px; background: var(--surface-solid);
+  border: 1px solid var(--border); box-shadow: var(--shadow); font-size: 13.5px; font-weight: 600;
+  animation: slideIn .25s ease; display: flex; align-items: center; gap: 10px; max-width: 340px;
+}
+.toast .i { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; background: rgba(45,212,167,0.18); }
+@keyframes slideIn { from { opacity: 0; transform: translateX(16px);} to { opacity: 1; transform: none;} }
+
+.hint { font-size: 12.5px; color: var(--muted); margin-top: 10px; line-height: 1.65; }
+.hint code {
+  font-family: var(--mono); background: rgba(109,124,255,0.14); padding: 2px 7px;
+  border-radius: 6px; font-size: 12px; color: var(--text);
+}
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.chip {
+  padding: 7px 12px; border-radius: 999px; font-size: 12px; font-weight: 650; cursor: pointer;
+  border: 1px solid var(--border); background: transparent; color: var(--muted); transition: all .15s;
+}
+.chip:hover, .chip.on { color: #fff; background: var(--accent-grad); border-color: transparent; }
+
+.empty {
+  text-align: center; padding: 36px 18px; color: var(--muted); font-size: 14px;
+}
+.empty .big { font-size: 40px; margin-bottom: 8px; }
+
+@media (max-width: 720px) {
+  .grid { grid-template-columns: 1fr 1fr; }
+  .form-grid { grid-template-columns: 1fr; }
+  .code { font-size: 38px; letter-spacing: 4px; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">📩</div>
+    <div class="brand">
+      <h1>otp2clip</h1>
+      <p>邮箱验证码 · 自动进剪贴板</p>
+    </div>
+    <div class="spacer"></div>
+    <div class="pill" id="statusPill"><span class="dot" id="statusDot"></span><span id="statusText">连接中…</span></div>
+    <button class="icon-btn" id="themeBtn" title="切换主题">◐</button>
+    <a class="icon-btn" href="https://github.com/xuange-hu/otp2clip" target="_blank" rel="noopener" title="GitHub">↗</a>
+  </header>
+
+  <section class="hero">
+    <div class="hero-top">
+      <div class="eyebrow">最新验证码</div>
+      <div class="pill" style="font-size:11.5px" id="livePill"><span class="dot" id="liveDot"></span>实时监听</div>
+    </div>
+    <div class="code-row">
+      <div class="code empty" id="latestCode">等待第一封验证码邮件…</div>
+      <button class="copy-btn" id="copyLatest">复制</button>
+    </div>
+    <div class="meta" id="latestMeta">
+      <span>来源 <b id="latestFrom">—</b></span>
+      <span>主题 <b id="latestSubject">—</b></span>
+      <span>时间 <b id="latestTime">—</b></span>
+    </div>
+  </section>
+
+  <div class="grid">
+    <div class="stat"><div class="k">监听账号</div><div class="v" id="statAccounts">0<small>个</small></div></div>
+    <div class="stat"><div class="k">72h 内验证码</div><div class="v" id="statCodes">0<small>条</small></div></div>
+    <div class="stat"><div class="k">剪贴板通道</div><div class="v" id="statClip">检测中</div></div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab on" data-tab="history">验证码历史</button>
+    <button class="tab" data-tab="account">账号向导</button>
+    <button class="tab" data-tab="extract">提取试玩</button>
+    <button class="tab" data-tab="settings">偏好设置</button>
+  </div>
+
+  <!-- 历史 -->
+  <div class="panel on" id="panel-history">
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap">
+      <input id="historyFilter" placeholder="筛选来源 / 主题 / 验证码…" style="flex:1;min-width:200px">
+      <button class="btn ghost" id="refreshHistory">刷新</button>
+    </div>
+    <div id="historyList"><div class="empty"><div class="big">🗂</div>暂无记录，收到验证码后会自动出现在这里</div></div>
+  </div>
+
+  <!-- 账号向导 -->
+  <div class="panel" id="panel-account">
+    <div class="eyebrow" style="margin-bottom:10px">三步接入邮箱</div>
+    <div class="hint" style="margin:0 0 16px">
+      授权码 ≠ 登录密码。QQ 邮箱：网页版 → 设置 → 账户 → 开启 IMAP/SMTP 后生成；Gmail：先开两步验证再生成应用专用密码。
+    </div>
+    <div class="form-grid">
+      <div class="field full">
+        <label>邮箱服务商</label>
+        <div class="chips" id="providerChips"></div>
+      </div>
+      <div class="field">
+        <label>邮箱账号</label>
+        <input id="accUser" placeholder="you@example.com" autocomplete="off">
+      </div>
+      <div class="field">
+        <label>授权码 / 应用密码</label>
+        <input id="accSecret" type="password" placeholder="粘贴授权码" autocomplete="off">
+      </div>
+      <div class="field">
+        <label>显示名称（可选）</label>
+        <input id="accName" placeholder="默认用邮箱地址">
+      </div>
+      <div class="field" id="customHostField" style="display:none">
+        <label>IMAP 服务器（自定义必填）</label>
+        <input id="accHost" placeholder="imap.example.com">
+      </div>
+    </div>
+    <div class="row-actions">
+      <button class="btn primary" id="saveAccount">保存并写入配置</button>
+      <button class="btn ghost" id="testExtractInline">先测一下提取引擎</button>
+    </div>
+    <div class="result" id="accountResult"></div>
+    <div class="hint">
+      配置写入 <code>~/.otp2clip/config.json</code> 或项目内 <code>config.json</code>。凭证仅存本机，可用
+      <code>otp2clip secret set</code> 换成系统密钥库（DPAPI / Keychain）加密存储。
+    </div>
+  </div>
+
+  <!-- 提取试玩 -->
+  <div class="panel" id="panel-extract">
+    <div class="hint" style="margin:0 0 12px">把任意邮件文本丢进来，看提取引擎能不能抓对码。支持中/英/日/韩等关键词与自定义正则。</div>
+    <div class="field full">
+      <label>邮件正文 / 主题</label>
+      <textarea id="extractText" placeholder="【某网站】您的验证码是 882154，5 分钟内有效，请勿泄露。"></textarea>
+    </div>
+    <div class="row-actions">
+      <button class="btn primary" id="runExtract">提取</button>
+      <button class="btn ghost" id="sample1">样例：中文</button>
+      <button class="btn ghost" id="sample2">样例：英文 OTP</button>
+      <button class="btn ghost" id="sample3">样例：应拒绝</button>
+    </div>
+    <div class="result" id="extractResult"></div>
+  </div>
+
+  <!-- 设置 -->
+  <div class="panel" id="panel-settings">
+    <div class="switch-row">
+      <div class="txt"><div class="n">自动写入剪贴板</div><div class="d">提取成功后立刻复制，直接 Ctrl+V</div></div>
+      <button class="sw" id="swClipboard"></button>
+    </div>
+    <div class="switch-row">
+      <div class="txt"><div class="n">桌面通知</div><div class="d">新验证码到达时弹出系统通知</div></div>
+      <button class="sw" id="swNotify"></button>
+    </div>
+    <div class="switch-row">
+      <div class="txt"><div class="n">自动粘贴（Ctrl+V）</div><div class="d">复制后向当前焦点窗口发送粘贴（实验性）</div></div>
+      <button class="sw" id="swAutoPaste"></button>
+    </div>
+    <div class="switch-row">
+      <div class="txt"><div class="n">处理后标记已读</div><div class="d">默认关闭——最小权限，不改动邮箱状态</div></div>
+      <button class="sw" id="swMarkSeen"></button>
+    </div>
+    <div class="form-grid" style="margin-top:18px">
+      <div class="field">
+        <label>扫描时间窗（小时）</label>
+        <input id="cfgMaxAge" type="number" min="1" max="168" value="24">
+      </div>
+      <div class="field">
+        <label>置信度门槛（0 ~ 1）</label>
+        <input id="cfgConf" type="number" min="0" max="1" step="0.05" value="0">
+      </div>
+      <div class="field full">
+        <label>代理（可选，socks5:// 或 http://）</label>
+        <input id="cfgProxy" placeholder="留空则直连">
+      </div>
+    </div>
+    <div class="row-actions">
+      <button class="btn primary" id="saveSettings">保存设置</button>
+      <button class="btn ghost" id="copyConfigPath">复制配置文件路径</button>
+    </div>
+    <div class="result" id="settingsResult"></div>
+    <div class="hint">
+      CLI 等价命令：<code>otp2clip run</code> 启动监听 · <code>otp2clip doctor</code> 体检 ·
+      <code>otp2clip tray</code> 系统托盘 · <code>otp2clip hotkey install</code> 全局热键 Ctrl+Alt+V
+    </div>
+  </div>
+</div>
+
+<div class="toast-host" id="toastHost"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => document.querySelectorAll(s);
+
+/* ── 主题 ── */
+const themeBtn = $('#themeBtn');
+const savedTheme = localStorage.getItem('otp2clip-theme') || 'dark';
+document.documentElement.dataset.theme = savedTheme;
+themeBtn.onclick = () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem('otp2clip-theme', next);
+};
+
+/* ── Toast ── */
+function toast(msg, kind = 'ok') {
+  const host = $('#toastHost');
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.innerHTML = `<div class="i">${kind === 'ok' ? '✓' : kind === 'err' ? '!' : 'ℹ'}</div><div>${msg}</div>`;
+  host.appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; setTimeout(() => el.remove(), 320); }, 3200);
+}
+
+/* ── 标签页 ── */
+$$('.tab').forEach((t) => {
+  t.onclick = () => {
+    $$('.tab').forEach((x) => x.classList.remove('on'));
+    $$('.panel').forEach((x) => x.classList.remove('on'));
+    t.classList.add('on');
+    $('#panel-' + t.dataset.tab).classList.add('on');
+  };
+});
+
+/* ── API ── */
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    headers: { 'Content-Type': 'application/json' },
+    ...opts,
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  return res.json();
+}
+
+function showResult(id, text, err = false) {
+  const el = $(id);
+  el.textContent = text;
+  el.classList.add('show');
+  el.classList.toggle('err', err);
+}
+
+function fmtTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (isNaN(d)) return iso;
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/* ── 状态与历史渲染 ── */
+let latest = null;
+
+function renderStatus(s) {
+  $('#statusText').textContent = s.ok ? `运行中 · ${s.accounts.length} 账号` : '未配置账号';
+  $('#statusDot').className = 'dot' + (s.ok ? '' : ' warn');
+  $('#statAccounts').innerHTML = `${s.accounts.length}<small>个</small>`;
+  $('#statClip').textContent = s.clipboardOk ? '可用 ✓' : '不可用';
+  $('#statClip').style.color = s.clipboardOk ? 'var(--ok)' : 'var(--danger)';
+  $('#liveDot').className = 'dot' + (s.ok ? '' : ' off');
+
+  if (s.latest) {
+    latest = s.latest;
+    renderLatest(s.latest);
+  }
+  // 设置回填
+  setSw('#swClipboard', s.clipboard !== false);
+  setSw('#swNotify', !!s.notify);
+  setSw('#swAutoPaste', !!s.autoPaste);
+  setSw('#swMarkSeen', !!s.markSeen);
+  $('#cfgMaxAge').value = s.maxAgeHours || 24;
+  $('#cfgConf').value = s.minConfidence || 0;
+  $('#cfgProxy').value = s.proxy || '';
+  if (!s.ok && s.cfgError && !s.hasConfigFile && !s.hasEnv) {
+    // 首次使用：自动切到向导
+    const tab = document.querySelector('.tab[data-tab="account"]');
+    if (tab && !latest) tab.click();
+  }
+}
+
+function renderLatest(item) {
+  const codeEl = $('#latestCode');
+  codeEl.textContent = item.code;
+  codeEl.classList.remove('empty');
+  $('#latestFrom').textContent = item.from || item.account || '—';
+  $('#latestSubject').textContent = (item.subject || '—').slice(0, 40);
+  $('#latestTime').textContent = fmtTime(item.ts);
+}
+
+function renderHistory(items) {
+  const host = $('#historyList');
+  $('#statCodes').innerHTML = `${items.length}<small>条</small>`;
+  if (!items.length) {
+    host.innerHTML = '<div class="empty"><div class="big">🗂</div>暂无记录，收到验证码后会自动出现在这里</div>';
+    return;
+  }
+  host.innerHTML = items.map((it) => `
+    <div class="item" data-code="${it.code}">
+      <div class="c">${it.code}</div>
+      <div class="info">
+        <div class="t">${escapeHtml(it.subject || '(无主题)')}</div>
+        <div class="s">${escapeHtml(it.from || it.account || '')} · ${fmtTime(it.ts)}</div>
+      </div>
+      <button class="btn-s copy-one">复制</button>
+    </div>
+  `).join('');
+  host.querySelectorAll('.copy-one').forEach((b) => {
+    b.onclick = async (e) => {
+      const code = e.target.closest('.item').dataset.code;
+      const r = await api('/api/copy', { method: 'POST', body: { code } });
+      if (r.ok) toast(`已复制 ${code}`);
+      else toast('剪贴板写入失败', 'err');
+    };
+  });
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => {
+    const map = { 38: '&', 60: '<', 62: '>', 34: String.fromCharCode(34), 39: String.fromCharCode(39) };
+    return map[c.charCodeAt(0)] || c;
+  });
+}
+
+async function loadHistory(filter = '') {
+  const r = await api('/api/history?hours=72&limit=100');
+  let items = r.items || [];
+  if (filter) {
+    const q = filter.toLowerCase();
+    items = items.filter((it) =>
+      (it.code || '').includes(filter) ||
+      (it.subject || '').toLowerCase().includes(q) ||
+      (it.from || '').toLowerCase().includes(q) ||
+      (it.account || '').toLowerCase().includes(q));
+  }
+  renderHistory(items);
+}
+
+/* ── 提供商 chips ── */
+let providers = [];
+async function loadProviders() {
+  const r = await api('/api/providers');
+  providers = r.providers || [];
+  const host = $('#providerChips');
+  const top = providers.filter((p) => ['qq', '163', '126', 'gmail', 'outlook', 'icloud', 'yeah', 'aliyun', 'custom'].includes(p.key));
+  host.innerHTML = top.map((p, i) =>
+    `<button class="chip${i === 0 ? ' on' : ''}" data-key="${p.key}">${p.name}</button>`
+  ).join('') + `<button class="chip" data-key="__more">更多 ${providers.length - top.length} 个…</button>`;
+  host.querySelectorAll('.chip').forEach((c) => {
+    c.onclick = () => {
+      if (c.dataset.key === '__more') {
+        host.querySelectorAll('.chip').forEach((x) => x.remove());
+        host.innerHTML = providers.map((p) => `<button class="chip" data-key="${p.key}">${p.name}</button>`).join('');
+        host.querySelectorAll('.chip').forEach((n) => {
+          n.onclick = () => selectProvider(n.dataset.key, n);
+        });
+        return;
+      }
+      selectProvider(c.dataset.key, c);
+    };
+  });
+  selectProvider('qq', host.querySelector('.chip'));
+}
+
+function selectProvider(key, el) {
+  $$('#providerChips .chip').forEach((x) => x.classList.remove('on'));
+  if (el) el.classList.add('on');
+  $('#customHostField').style.display = key === 'custom' ? 'flex' : 'none';
+  $('#providerChips').dataset.key = key;
+}
+
+/* ── 开关 ── */
+function setSw(sel, on) {
+  const el = $(sel);
+  el.classList.toggle('on', !!on);
+  el.dataset.on = on ? '1' : '0';
+}
+function toggleSw(sel) {
+  const el = $(sel);
+  setSw(sel, el.dataset.on !== '1');
+}
+['#swClipboard', '#swNotify', '#swAutoPaste', '#swMarkSeen'].forEach((s) => {
+  $(s).onclick = () => toggleSw(s);
+});
+
+/* ── 动作 ── */
+$('#copyLatest').onclick = async () => {
+  const code = $('#latestCode').textContent.trim();
+  if (!code || code.startsWith('等待')) return toast('还没有可复制的验证码', 'err');
+  const r = await api('/api/copy', { method: 'POST', body: { code } });
+  if (r.ok) toast(`已复制 ${code}`);
+  else toast('剪贴板写入失败', 'err');
+};
+
+$('#refreshHistory').onclick = () => loadHistory($('#historyFilter').value.trim());
+$('#historyFilter').oninput = (e) => loadHistory(e.target.value.trim());
+
+$('#saveAccount').onclick = async () => {
+  const provider = $('#providerChips').dataset.key || 'qq';
+  const user = $('#accUser').value.trim();
+  const secret = $('#accSecret').value.trim();
+  if (!user || !secret) return showResult('#accountResult', '邮箱与授权码都要填', true);
+  const body = {
+    provider,
+    user,
+    secret,
+    name: $('#accName').value.trim() || user,
+    imapHost: $('#accHost').value.trim() || undefined,
+    imapPort: 993,
+  };
+  const r = await api('/api/account', { method: 'POST', body });
+  if (r.ok) {
+    showResult('#accountResult', `✅ 已保存 ${user}\n服务商：${r.providerName}\n${r.hint || ''}\n\n重启监听后生效：otp2clip run（或已安装服务则会自动拾取）`);
+    toast('账号已写入配置');
+    refreshAll();
+  } else {
+    showResult('#accountResult', '保存失败：' + (r.error || '未知错误'), true);
+  }
+};
+
+$('#runExtract').onclick = async () => {
+  const text = $('#extractText').value;
+  if (!text.trim()) return showResult('#extractResult', '先贴一段邮件文本', true);
+  const r = await api('/api/extract', { method: 'POST', body: { subject: '', text } });
+  if (r.hit) {
+    showResult('#extractResult', `✅ 提取到 ${r.hit.code}\n来源：${r.hit.source} · 方式：${r.hit.via} · 置信度：${(r.hit.confidence ?? 0).toFixed(2)}`);
+  } else {
+    showResult('#extractResult', '未提取到验证码（这可能正是期望结果）', true);
+  }
+};
+$('#testExtractInline').onclick = () => {
+  document.querySelector('.tab[data-tab="extract"]').click();
+  $('#extractText').value = '【GitHub】Your verification code is 482913';
+  $('#runExtract').click();
+};
+$('#sample1').onclick = () => { $('#extractText').value = '【某网站】您的验证码是 882154，5 分钟内有效，请勿泄露。'; $('#runExtract').click(); };
+$('#sample2').onclick = () => { $('#extractText').value = 'Your Google verification code is G-729104. Do not share it.'; $('#runExtract').click(); };
+$('#sample3').onclick = () => { $('#extractText').value = 'Your tracking code: 123456 has shipped. Expected delivery Friday.'; $('#runExtract').click(); };
+
+$('#saveSettings').onclick = async () => {
+  const body = {
+    clipboard: $('#swClipboard').dataset.on === '1',
+    notify: $('#swNotify').dataset.on === '1',
+    autoPaste: $('#swAutoPaste').dataset.on === '1',
+    markSeen: $('#swMarkSeen').dataset.on === '1',
+    maxAgeHours: Number($('#cfgMaxAge').value || 24),
+    minConfidence: Number($('#cfgConf').value || 0),
+    proxy: $('#cfgProxy').value.trim() || null,
+  };
+  const r = await api('/api/config', { method: 'PUT', body });
+  if (r.ok) { showResult('#settingsResult', '✅ 设置已保存到 ' + r.file); toast('设置已保存'); }
+  else showResult('#settingsResult', '保存失败：' + (r.error || ''), true);
+};
+
+$('#copyConfigPath').onclick = async () => {
+  const s = await api('/api/status');
+  const p = s.configFile || s.historyFile;
+  await api('/api/copy', { method: 'POST', body: { code: p } });
+  toast('路径已复制');
+};
+
+/* ── SSE 实时 ── */
+function connectSSE() {
+  const es = new EventSource('/api/events');
+  es.onmessage = (e) => {
+    try {
+      const d = JSON.parse(e.data);
+      if (d.type === 'code' && d.item) {
+        latest = d.item;
+        renderLatest(d.item);
+        loadHistory($('#historyFilter').value.trim());
+        toast(`新验证码 ${d.item.code} 已复制`);
+      }
+    } catch { /* ignore */ }
+  };
+  es.onerror = () => { es.close(); setTimeout(connectSSE, 4000); };
+}
+
+async function refreshAll() {
+  try {
+    const s = await api('/api/status');
+    renderStatus(s);
+    await loadHistory($('#historyFilter').value.trim());
+  } catch (e) {
+    $('#statusText').textContent = '服务未响应';
+    $('#statusDot').className = 'dot warn';
+  }
+}
+
+loadProviders();
+refreshAll();
+connectSSE();
+setInterval(refreshAll, 15000);
+</script>
+</body>
+</html>

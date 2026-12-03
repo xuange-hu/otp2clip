@@ -24,7 +24,8 @@ import { installHotkey, uninstallHotkey } from '../src/hotkey.js';
 import { startTray } from '../src/tray.js';
 import { sendPaste } from '../src/autopaste.js';
 import { appendHistory } from '../src/history.js';
-const VERSION = '1.3.0';
+import { startUiServer } from '../src/ui.js';
+const VERSION = '1.4.0';
 
 function help() {
   console.log(`otp2clip v${VERSION} — 把邮箱验证码自动复制到剪贴板
@@ -49,6 +50,8 @@ function help() {
   otp2clip ingest [--port <n>]       短信桥接：本机 HTTP 摄入口（127.0.0.1，手机转发器 POST）
   otp2clip tray                      启动系统托盘（气泡提示 + 右键菜单，Windows）
   otp2clip hotkey install|uninstall  全局热键 Ctrl+Alt+V 重贴最近验证码（Windows）
+  otp2clip ui [--port <n>] [--no-open]
+                                     打开本地控制面板（默认 http://127.0.0.1:8765）
   otp2clip install-service           安装开机自启（Win/mac/Linux）
   otp2clip uninstall-service         移除开机自启
 
@@ -464,6 +467,26 @@ function loadConfigWithWait() {
   });
 }
 
+async function cmdUi(argv = []) {
+  const portIdx = argv.indexOf('--port');
+  const port = portIdx >= 0 ? Number(argv[portIdx + 1]) || 8765 : (Number(process.env.OTP2CLIP_UI_PORT) || 8765);
+  const noOpen = argv.includes('--no-open');
+  const { url } = await startUiServer({ port });
+  console.log(`🎛  控制面板: ${url}`);
+  if (!noOpen) {
+    const { spawn } = await import('node:child_process');
+    const opener = process.platform === 'win32' ? ['cmd', '/c', 'start', '', url]
+      : process.platform === 'darwin' ? ['open', url]
+        : ['xdg-open', url];
+    try {
+      spawn(opener[0], opener.slice(1), { detached: true, stdio: 'ignore' }).unref();
+    } catch { /* 无桌面环境时忽略 */ }
+  }
+  console.log('按 Ctrl+C 停止面板');
+  await new Promise(() => {});
+  return 0;
+}
+
 async function cmdRun() {
   const cfg = await loadConfigWithWait();
   fs.mkdirSync(HOME_DIR, { recursive: true });
@@ -474,6 +497,11 @@ async function cmdRun() {
     return 1;
   }
   runAll(cfg);
+  // 顺带起控制面板（仅本机回环；冲突端口则静默跳过）
+  const uiPort = Number(process.env.OTP2CLIP_UI_PORT) || 8765;
+  startUiServer({ port: uiPort }).then(({ url }) => {
+    console.log(`🎛  控制面板: ${url}`);
+  }).catch(() => { /* 端口被占用等情况不影响监听 */ });
   console.log('按 Ctrl+C 停止');
   await new Promise(() => {}); // 永驻
   return 0;
@@ -493,6 +521,7 @@ async function main() {
     case 'ingest': return cmdIngest(argv);
     case 'tray': return cmdTray();
     case 'hotkey': return cmdHotkey(argv);
+    case 'ui': return cmdUi(argv);
     case 'providers': return cmdProviders(argv);
     case 'doctor': return cmdDoctor(argv);
     case 'install-service': {
