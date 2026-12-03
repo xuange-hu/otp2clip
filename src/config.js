@@ -154,6 +154,9 @@ export function loadConfig({ configPath = null, envFile = null } = {}) {
     notify: cfg?.notify === true,
     markSeen: cfg?.markSeen === true,
     maxAgeHours: Number(cfg?.maxAgeHours || 24),
+    minConfidence: Number(cfg?.minConfidence || 0), // 0=不过滤；0.8=只信高置信命中
+    autoPaste: cfg?.autoPaste === true, // 复制后自动向焦点窗口发 Ctrl+V（opt-in）
+    ingestToken: cfg?.ingestToken || process.env.OTP2CLIP_INGEST_TOKEN || null,
     pollFallbackSeconds: Number(cfg?.pollFallbackSeconds || 60),
     proxy: cfg?.proxy || process.env.OTP2CLIP_PROXY || null, // 全局代理（imapflow 原生 SOCKS/HTTP CONNECT）
     logFile: cfg?.logFile || path.join(HOME_DIR, 'otp2clip.log'),

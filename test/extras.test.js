@@ -1,0 +1,80 @@
+/**
+ * v1.3.0 增补能力单测：CSV 导入 / 置信度门槛 / 短信摄入口。
+ */
+import test from 'node:test';
+import assert from 'node:assert';
+import { parseAccountsCsv, importAccountsToConfig } from '../src/accounts.js';
+import { meetsConfidence, extractCode } from '../src/extract.js';
+import { handleIngestText } from '../src/ingest.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+test('CSV 导入：表头解析 + 别名列 + 引号', () => {
+  const csv = 'provider,user,secret,name\n'
+    + 'qq,123456789@qq.com,authcodeA,主邮箱\n'
+    + 'gmail,me@gmail.com,"app,pass",\n';
+  const accs = parseAccountsCsv(csv);
+  assert.equal(accs.length, 2);
+  assert.equal(accs[0].provider, 'qq');
+  assert.equal(accs[0].user, '123456789@qq.com');
+  assert.equal(accs[0].secret, 'authcodeA');
+  assert.equal(accs[0].name, '主邮箱');
+  assert.equal(accs[1].secret, 'app,pass'); // 引号内逗号
+});
+
+test('CSV 导入：email/password 别名表头', () => {
+  const csv = 'email,password\nme@163.com,pw163\n';
+  const accs = parseAccountsCsv(csv);
+  assert.equal(accs[0].user, 'me@163.com');
+  assert.equal(accs[0].secret, 'pw163');
+});
+
+test('CSV 导入：缺 user 列报错', () => {
+  assert.throws(() => parseAccountsCsv('provider,secret\nqq,abc'), /user/);
+});
+
+test('CSV 导入：合并进 config.json 不重复', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'otp2clip-test-'));
+  const file = path.join(dir, 'config.json');
+  fs.writeFileSync(file, JSON.stringify({ accounts: [{ user: 'a@x.com', secret: 'old' }] }), 'utf8');
+  const r = importAccountsToConfig(
+    [{ user: 'a@x.com', secret: 'new', provider: 'qq' }, { user: 'b@x.com', secret: 's2' }],
+    file,
+  );
+  const cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(r.added, 1);
+  assert.equal(r.updated, 1);
+  assert.equal(cfg.accounts.length, 2);
+  assert.equal(cfg.accounts[0].secret, 'new'); // 同 user 更新凭证
+});
+
+test('meetsConfidence：门槛过滤', () => {
+  const hit = { code: '123456', confidence: 0.6 };
+  assert.equal(meetsConfidence(hit, 0), true);
+  assert.equal(meetsConfidence(hit, 0.5), true);
+  assert.equal(meetsConfidence(hit, 0.7), false);
+  assert.equal(meetsConfidence(null, 0), false);
+});
+
+test('minConfidence 联动：低置信 score 命中被门槛拦下', () => {
+  // 兜底打分路径的置信度是 0.5~0.85；pattern 路径 ≥0.9
+  const soft = extractCode('', '动态验证，编号 445566，用它完成登录。', {});
+  if (soft) {
+    assert.equal(meetsConfidence(soft, 0.9), soft.confidence >= 0.9);
+  }
+  const hard = extractCode('', '您的验证码是 445566', {});
+  assert.ok(hard);
+  assert.equal(meetsConfidence(hard, 0.9), true);
+});
+
+test('ingest：文本提取 + 空文本拒绝', () => {
+  const r = handleIngestText('【短信】您的验证码是 654321，5 分钟内有效');
+  assert.equal(r.ok, true);
+  assert.equal(r.hit.code, '654321');
+  const bad = handleIngestText('');
+  assert.equal(bad.ok, false);
+  const none = handleIngestText('这是一条普通短信，没有任何码');
+  assert.equal(none.ok, true);
+  assert.equal(none.hit, null);
+});

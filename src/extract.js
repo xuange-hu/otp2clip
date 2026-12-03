@@ -194,3 +194,10 @@ export function stripHtml(html) {
     .replace(/\s+/g, ' ')
     .trim();
 }
+
+/** 置信度门槛（config.minConfidence）：低于阈值的命中宁可不要 */
+export function meetsConfidence(hit, min) {
+  if (!hit) return false;
+  if (!min || min <= 0) return true;
+  return (hit.confidence ?? 1) >= min;
+}

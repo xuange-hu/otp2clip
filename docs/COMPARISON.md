@@ -30,17 +30,20 @@
 | 置信度输出 | ✅ | ❌ | ✅ 0~1 | ❌ | ❌ | ❌ | ❌ |
 | 自定义提取规则 | ✅ extra/exclude | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | 剪贴板写入 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅（点按） |
-| 全局快捷键自动输入 | ❌（暂不做） | ❌ | ✅ ⌃⌥V | 点击复制 | ❌ | ❌ | 点按复制 |
+| 全局快捷键自动输入 | ✅ Ctrl+Alt+V + autoPaste | ❌ | ✅ ⌃⌥V | 点击复制 | ❌ | ❌ | 点按复制 |
+| 托盘/气泡提示 | ✅ tray（Win） | ❌ | ✅ | ✅ | ✅ | ❌ | ✅ |
 | 验证码历史留档 | ✅ 72h | ❌ | ✅ 12h | ❌ | ❌ | ❌ | ✅（DB 分页） |
 | 调试命令 | messages（逐封看提取结果） | messages | — | — | — | DEBUG 变量 | GUI 搜索 |
 | 一次性取码 | get / watch | get / watch | — | — | — | 手动跑 | 手动刷新 |
 | E2E 友好 | get --raw / watch --raw | --raw | ❌ | ❌ | ❌ | ❌ | ❌ |
 | 代理支持 | ✅ SOCKS/HTTP | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| 账号批量导入 | ✅ CSV | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ CSV |
+| 保存前登录验证 | ✅ doctor --login | — | — | ✅ | ✅ | — | — |
 | 开机自启 | Win 启动项/launchd/systemd | — | 登录项 | 登录项 | 安装器 | cron | 手动 |
 | 单实例锁 | ✅ | — | — | — | — | — | — |
 | 开源 | MIT | ❌ 商业 | MIT | MIT | 开源 | GPL-3.0 | 开源 |
 | 需要服务器 | 否 | 走 Nylas 平台 | 否 | 否 | 否 | 否 | 否 |
-| 覆盖手机短信 | ❌（专注邮箱） | ❌ | ❌ | ✅ Messages | ✅ Phone Link | ❌ | ❌ |
+| 覆盖手机短信 | ✅ ingest 桥接（任意 HTTP 转发器） | ❌ | ❌ | ✅ Messages | ✅ Phone Link | ❌ | ❌ |
 
 ## 三、各竞品的优点（已吸收）与局限
 
@@ -83,23 +86,25 @@
 **优点**：批量导入账号（CSV）、子序列模糊搜索、分页浏览、SOCKS/HTTP 代理、子进程隔离 IMAP 防 UI 卡顿。
 **局限**：GUI 工具无法脚本化；轮询为主；提取规则基础。
 
-## 四、差距清单与处置（本轮 v1.2.0）
+## 四、差距清单与处置（v1.2.0 → v1.3.0 全部闭环）
 
 | # | 差距 | 来源 | 处置 | 状态 |
 |---|---|---|---|---|
-| 1 | 提取引擎无 claimer（URL/IP/日期/电话圈走） | OpenOTP | `isClaimed()` 六类 claimer + NEG_BEFORE 词表扩充 | ✅ 已实现 |
-| 2 | 无置信度输出 | OpenOTP | `hit.confidence`（pattern 0.9~0.98 / score 0.5~0.85） | ✅ 已实现 |
-| 3 | 关键词覆盖语种少 | 各竞品对比 | 增日/韩/西/葡/俄/意/荷/土 12+ 组关键词 | ✅ 已实现 |
-| 4 | 凭证明文落盘 | PhoneLinkCode/OTPeek | `secret` 子命令：DPAPI(Keychain) 加密 + `sec:` 引用 + 可选 PIN | ✅ 已实现 |
-| 5 | 无 watch（等下一封） | Nylas | `otp2clip watch --timeout/--raw` | ✅ 已实现 |
-| 6 | 无 messages（排查提取） | Nylas/CodeInbox | `otp2clip messages` 逐封列出识别结果+置信度 | ✅ 已实现 |
-| 7 | 无验证码历史 | OpenOTP | `otp2clip history` + `~/.otp2clip/history.jsonl` 72h 留档 | ✅ 已实现 |
-| 8 | 无代理支持 | CodeInbox | `proxy` 全局/账号级（imapflow 原生 SOCKS5/HTTP CONNECT） | ✅ 已实现 |
-| 9 | get 不够脚本友好 | Nylas | `--no-copy`、`--account` | ✅ 已实现 |
-| 10 | 保存前不验证连接 | OTPeek/PhoneLinkCode | `doctor` 已有 TLS 探测；真实登录验证保留在 `get`/`watch` 实测 | ⚠️ 部分 |
-| 11 | 全局快捷键自动输入 | OpenOTP | 不做——Windows SendKeys 注入风险大于收益，剪贴板已覆盖主场景 | ❌ 刻意不做 |
-| 12 | GUI/托盘/菜单栏 | OpenOTP/OTPeek/PhoneLinkCode/CodeInbox | 不做——CLI+守护进程是差异化定位，GUI 用户可选上述工具 | ❌ 刻意不做 |
-| 13 | 手机短信桥接 | PhoneLinkCode/ClipSync | 不做——超出"邮箱验证码"定位，README 提示组合 OTP Helper/ClipSync | ❌ 刻意不做 |
+| 1 | 提取引擎无 claimer（URL/IP/日期/电话圈走） | OpenOTP | `isClaimed()` 六类 claimer + NEG_BEFORE 词表扩充 | ✅ v1.2.0 |
+| 2 | 无置信度输出 | OpenOTP | `hit.confidence`（pattern 0.9~0.98 / score 0.5~0.85） | ✅ v1.2.0 |
+| 3 | 关键词覆盖语种少 | 各竞品对比 | 增日/韩/西/葡/俄/意/荷/土 12+ 组关键词 | ✅ v1.2.0 |
+| 4 | 凭证明文落盘 | PhoneLinkCode/OTPeek | `secret` 子命令：DPAPI(Keychain) 加密 + `sec:` 引用 + 可选 PIN | ✅ v1.2.0 |
+| 5 | 无 watch（等下一封） | Nylas | `otp2clip watch --timeout/--raw` | ✅ v1.2.0 |
+| 6 | 无 messages（排查提取） | Nylas/CodeInbox | `otp2clip messages` 逐封列出识别结果+置信度 | ✅ v1.2.0 |
+| 7 | 无验证码历史 | OpenOTP | `otp2clip history` + `~/.otp2clip/history.jsonl` 72h 留档 | ✅ v1.2.0 |
+| 8 | 无代理支持 | CodeInbox | `proxy` 全局/账号级（imapflow 原生 SOCKS5/HTTP CONNECT） | ✅ v1.2.0 |
+| 9 | get 不够脚本友好 | Nylas | `--no-copy`、`--account` | ✅ v1.2.0 |
+| 10 | 保存前不验证连接 | OTPeek/PhoneLinkCode | `doctor --login` 真实 IMAP 登录（含 OAuth2 刷新）逐账号验证 | ✅ v1.3.0 |
+| 11 | 全局快捷键自动输入 | OpenOTP | `hotkey install`（Ctrl+Alt+V 重贴最近码，RegisterHotKey 守护）+ `autoPaste` 到达即自动粘贴（均 opt-in） | ✅ v1.3.0 |
+| 12 | GUI/托盘/菜单栏 | OpenOTP/OTPeek/PhoneLinkCode/CodeInbox | `otp2clip tray`（Win NotifyIcon 气泡 + 右键菜单）；CLI 定位保留，托盘为可选附件 | ✅ v1.3.0 |
+| 13 | 手机短信桥接 | PhoneLinkCode/ClipSync | `otp2clip ingest`：本机回环 HTTP 摄入口，任意手机转发器（Tasker/Join/短信转发器）POST 即进同管线 | ✅ v1.3.0 |
+| 14 | 无账号批量导入 | CodeInbox | `otp2clip accounts import <csv>`（表头 provider,user,secret[,name]） | ✅ v1.3.0 |
+| 15 | 置信度无消费出口 | OpenOTP | `minConfidence` 配置门槛，低置信命中宁可不投 | ✅ v1.3.0 |
 
 ## 五、otp2clip 的差异化定位
 
@@ -111,7 +116,7 @@
 
 ## 六、遗留缺口（诚实声明）
 
-- **真实收信端到端未实测**：所有提取/投递/命令逻辑有 31 单测+CLI 冒烟覆盖，但"授权码 → IDLE → 秒级进剪贴板"链路缺真实凭证验证（本机授权码未配置）。
-- **npm 未发布**：`npm pack` 就绪（19 文件/30kB），等 npm login。
-- **全局快捷键输入**：OpenOTP 的 ⌃⌥V 类能力在 Windows 需 SendKeys 注入，未实现（见 #11）。
-- **macOS/Linux 的 secret 后端**：代码路径已写（Keychain/0600），但本机仅实测 Windows DPAPI 往返，另两个平台依赖 CI 用户验证。
+- **真实收信端到端未实测**：所有提取/投递/命令逻辑有 38 单测+CLI 冒烟覆盖，但"授权码 → IDLE → 秒级进剪贴板"链路缺真实凭证验证（本机授权码未配置）。
+- **npm 未发布**：`npm pack` 就绪，等 npm login。
+- **macOS/Linux 的 secret 后端与热键/托盘**：密钥库后端代码路径已写（Keychain/0600）但本机仅实测 Windows DPAPI；全局热键与托盘守护目前仅 Windows（macOS/Linux 给出替代指引），依赖 CI 用户验证。
+- **短信桥接的手机端**：otp2clip 侧摄入口已就绪并实测，手机端转发配置（Tasker/Join/短信转发器）随用户手机生态而异，文档给接入示例。

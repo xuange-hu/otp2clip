@@ -117,8 +117,13 @@ OTP2CLIP_SECRET=你的QQ邮箱授权码
 | `otp2clip history [--hours <n>]` | 查看最近复制过的验证码留档（默认 72h） |
 | `otp2clip test [文本]` | 测试提取 + 写剪贴板（显示置信度） |
 | `otp2clip providers [key]` | 查看服务商预设与开通指引 |
-| `otp2clip doctor` | 检查配置 / 密钥库 / 剪贴板 / IMAP 连通性 |
+| `otp2clip doctor [--login]` | 检查配置 / 密钥库 / 剪贴板 / IMAP 连通性；`--login` **真实登录验证**（保存/排障前推荐） |
 | `otp2clip secret set\|list\|remove` | **加密保存凭证**（Win DPAPI / macOS Keychain / Linux 0600） |
+| `otp2clip accounts import <f.csv>` | **CSV 批量导入账号**（表头 `provider,user,secret[,name]`） |
+| `otp2clip accounts list` | 列出配置中的账号 |
+| `otp2clip ingest [--port <n>]` | **短信桥接**：本机 HTTP 摄入口（127.0.0.1），手机转发器 POST 即进同管线 |
+| `otp2clip tray` | 系统托盘（气泡提示 + 右键菜单，Windows） |
+| `otp2clip hotkey install\|uninstall` | 全局热键 Ctrl+Alt+V 重贴最近验证码（Windows） |
 | `otp2clip install-service` | 安装开机自启（Win 启动项 / macOS launchd / Linux systemd） |
 | `otp2clip uninstall-service` | 移除开机自启 |
 
@@ -131,6 +136,9 @@ OTP2CLIP_SECRET=你的QQ邮箱授权码
 | `clipboard` | `true` | 是否写剪贴板 |
 | `notify` | `false` | 是否弹桌面通知 |
 | `markSeen` | `false` | 是否把处理过的邮件标已读（默认不动邮箱；开启后命中未命中的都标） |
+| `autoPaste` | `false` | **复制后自动向焦点窗口发 Ctrl+V**（opt-in，误粘贴风险自担） |
+| `minConfidence` | `0` | 置信度门槛（如 `0.8`）：低于阈值的命中不投递 |
+| `ingestToken` | — | 短信桥接口令（`otp2clip ingest` 的 POST 鉴权，`X-Otp2Clip-Token` 头） |
 | `maxAgeHours` | `24` | 只处理该时间窗内到达的邮件（防旧邮件/旧验证码误复制） |
 | `pollFallbackSeconds` | `60` | 无 IDLE 服务器的轮询间隔 |
 | `proxy` | — | 全局代理 `socks5://host:port` / `http://host:port`（账号级 `accounts[].proxy` 覆盖） |
@@ -139,6 +147,8 @@ OTP2CLIP_SECRET=你的QQ邮箱授权码
 | `logFile` | `~/.otp2clip/otp2clip.log` | 日志路径 |
 
 提取策略：关键词锚定高精度正则（主题优先；中/英/日/韩/西/葡/俄/德/法/意/荷/土 12+ 语种）→ claimer 圈走 URL/IP/日期/金额/电话等"属于别的东西"的 token → 防误报词表（`tracking code`/`zip code`/`error code`/`promo code`/`payment code` 等）→ 邻域打分兜底。每条命中带 `confidence` 置信度。单测见 `test/extract.test.js`。
+
+**可选增强（v1.3）**：`autoPaste: true` 复制后自动向焦点窗口粘贴；`otp2clip hotkey install` 装全局热键 Ctrl+Alt+V 随时重贴最近码；`otp2clip tray` 托盘气泡提醒；`otp2clip ingest` 手机短信桥接——任意能发 HTTP 的短信转发器 POST 到 `127.0.0.1:8787`（`curl -X POST http://127.0.0.1:8787 -d '{"text":"【短信】您的验证码是 654321…"}'`）即与邮件验证码同管线处理。
 
 与同类工具（OpenOTP / OTPeek / PhoneLinkCode / Nylas CLI / CodeInbox 等）的逐项对比与差距分析见 **[docs/COMPARISON.md](docs/COMPARISON.md)**。
 

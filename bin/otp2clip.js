@@ -12,13 +12,19 @@ import { copyToClipboard, clipboardAvailable } from '../src/clipboard.js';
 import { PROVIDERS, guessProvider } from '../src/providers.js';
 import { loadConfig, HOME_DIR } from '../src/config.js';
 import { installService, uninstallService } from '../src/service.js';
-import { runAll } from '../src/watcher.js';
+import { runAll, probeLogin } from '../src/watcher.js';
 import { getLatestCode, listRecentMessages } from '../src/oneshot.js';
 import { watchForCode } from '../src/watchmode.js';
 import { readHistory } from '../src/history.js';
 import { acquireLock } from '../src/lock.js';
 import { setSecret, getSecret, removeSecret, listSecrets, backend } from '../src/secrets.js';
-const VERSION = '1.2.0';
+import { parseAccountsCsv, importAccountsToConfig } from '../src/accounts.js';
+import { startIngest } from '../src/ingest.js';
+import { installHotkey, uninstallHotkey } from '../src/hotkey.js';
+import { startTray } from '../src/tray.js';
+import { sendPaste } from '../src/autopaste.js';
+import { appendHistory } from '../src/history.js';
+const VERSION = '1.3.0';
 
 function help() {
   console.log(`otp2clip v${VERSION} — 把邮箱验证码自动复制到剪贴板
@@ -34,20 +40,26 @@ function help() {
   otp2clip history [--hours <n>]     查看最近复制过的验证码留档（默认 72h）
   otp2clip test [邮件文本...]         测试提取 + 写剪贴板（不连邮箱）
   otp2clip providers [服务商key]      查看内置服务商 / 开通指引
-  otp2clip doctor                    检查配置、剪贴板、IMAP 连通性
+  otp2clip doctor [--login]          检查配置/剪贴板/IMAP 连通；--login 真实登录验证
   otp2clip secret set <name> [value] 加密保存凭证（value 缺省则从 stdin 读）
   otp2clip secret list               列出已存凭证条目
   otp2clip secret remove <name>      删除凭证条目
+  otp2clip accounts import <f.csv>   CSV 批量导入账号（表头 provider,user,secret[,name]）
+  otp2clip accounts list             列出配置中的账号
+  otp2clip ingest [--port <n>]       短信桥接：本机 HTTP 摄入口（127.0.0.1，手机转发器 POST）
+  otp2clip tray                      启动系统托盘（气泡提示 + 右键菜单，Windows）
+  otp2clip hotkey install|uninstall  全局热键 Ctrl+Alt+V 重贴最近验证码（Windows）
   otp2clip install-service           安装开机自启（Win/mac/Linux）
   otp2clip uninstall-service         移除开机自启
 
 配置（二选一）:
   1) config.json（参考 config.example.json，支持多账号）
-     secret 字段可写 "sec:<name>" 引用加密密钥库（推荐）；proxy 支持 socks5:// / http://
+     secret 可写 "sec:<name>" 引用加密密钥库；proxy 支持 socks5:// / http://
+     autoPaste=true 复制后自动粘贴；minConfidence 置信度门槛；ingestToken 桥接口令
   2) 环境变量 / .env：OTP2CLIP_USER + OTP2CLIP_SECRET
      （兼容 QQ_EMAIL_ACCOUNT + QQ_EMAIL_AUTH_CODE；OTP2CLIP_PROXY 全局代理）
 
-详细文档: README.md · docs/PROVIDERS.md · docs/HOW-IT-WORKS.md`);
+详细文档: README.md · docs/PROVIDERS.md · docs/HOW-IT-WORKS.md · docs/COMPARISON.md`);
 }
 
 async function cmdTest(argv) {
@@ -133,7 +145,8 @@ function probeTls(host, port, timeoutMs = 6000) {
   });
 }
 
-async function cmdDoctor() {
+async function cmdDoctor(argv = []) {
+  const wantLogin = argv.includes('--login');
   const problems = [];
   console.log(`otp2clip doctor（Node ${process.version} / ${process.platform}）\n`);
 
@@ -169,6 +182,18 @@ async function cmdDoctor() {
       const r = await probeTls(a.imap.host, a.imap.port);
       console.log(`${r.ok ? '✅' : '❌'} IMAP 连通 ${a.imap.host}:${a.imap.port}${r.ok ? '' : `（${r.err}）`}`);
       if (!r.ok) problems.push(`${a.imap.host} 不可达`);
+      if (wantLogin && r.ok) {
+        const lr = await probeLogin(a, cfg);
+        if (lr.ok) {
+          console.log(`   ✅ 登录成功（${a.user}）｜能力: ${lr.caps || '-'}`);
+        } else {
+          console.log(`   ❌ 登录失败（${a.user}）: ${lr.err}`);
+          problems.push(`${a.user} 登录失败`);
+        }
+      }
+    }
+    if (!wantLogin && cfg.accounts.some((a) => a.secret || a.oauth2)) {
+      console.log('   （加 --login 可实测登录凭证，保存/排障前建议跑一次）');
     }
   }
 
@@ -209,8 +234,9 @@ async function cmdGet(argv) {
     }
     let via = null;
     if (!noCopy && cfg.clipboard) via = copyToClipboard(hit.code);
+    if (via && cfg.autoPaste) sendPaste();
     console.log(`验证码: ${hit.code}｜${hit.from}｜${hit.subject.slice(0, 40)}`);
-    console.log(noCopy ? '（--no-copy：未写剪贴板）' : via ? `✅ 已写入剪贴板（${via}）` : '⚠️ 剪贴板写入失败，仅显示');
+    console.log(noCopy ? '（--no-copy：未写剪贴板）' : via ? `✅ 已写入剪贴板（${via}）${cfg.autoPaste ? '，并已自动粘贴' : ''}` : '⚠️ 剪贴板写入失败，仅显示');
     return 0;
   } catch (e) {
     console.error(`取码失败: ${e.message}`);
@@ -261,8 +287,9 @@ async function cmdWatch(argv) {
       return 0;
     }
     const via = cfg.clipboard ? copyToClipboard(hit.code) : null;
+    if (via && cfg.autoPaste) sendPaste();
     console.log(`验证码: ${hit.code}｜${hit.from}｜${hit.subject.slice(0, 40)}`);
-    console.log(via ? `✅ 已写入剪贴板（${via}）` : cfg.clipboard ? '⚠️ 剪贴板写入失败，仅显示' : '（剪贴板已禁用）');
+    console.log(via ? `✅ 已写入剪贴板（${via}）${cfg.autoPaste ? '，并已自动粘贴' : ''}` : cfg.clipboard ? '⚠️ 剪贴板写入失败，仅显示' : '（剪贴板已禁用）');
     return 0;
   } catch (e) {
     console.error(`等待失败: ${e.message}`);
@@ -318,6 +345,100 @@ function cmdHistory(argv) {
   return 0;
 }
 
+function cmdAccounts(argv) {
+  const [sub, file] = argv;
+  if (sub === 'import') {
+    if (!file) {
+      console.error('用法: otp2clip accounts import <file.csv>（表头 provider,user,secret[,name]）');
+      return 1;
+    }
+    try {
+      const text = fs.readFileSync(file, 'utf8');
+      const accounts = parseAccountsCsv(text);
+      const r = importAccountsToConfig(accounts);
+      console.log(`✅ 已导入 ${accounts.length} 个账号 → ${r.file}（新增 ${r.added}，更新 ${r.updated}）`);
+      console.log('   建议: otp2clip doctor --login 验证凭证后再启动监听');
+      return 0;
+    } catch (e) {
+      console.error(`导入失败: ${e.message}`);
+      return 1;
+    }
+  }
+  if (sub === 'list' || !sub) {
+    try {
+      const cfg = loadConfig({});
+      console.log(`账号列表（${cfg.accounts.length}）:`);
+      for (const a of cfg.accounts) {
+        const cred = a.oauth2?.accessToken || a.oauth2?.refreshToken ? 'oauth2' : a.secret ? a.auth : '无凭证';
+        console.log(`  ${a.name}｜${a.user}｜${a.provider}｜${a.imap.host}:${a.imap.port}｜${cred}`);
+      }
+      return 0;
+    } catch (e) {
+      console.error(`配置错误: ${e.message}`);
+      return 1;
+    }
+  }
+  console.error(`未知 accounts 子命令: ${sub}（可选 import / list）`);
+  return 1;
+}
+
+function cmdIngest(argv) {
+  const port = Number(pickArg(argv, '--port') || 8787);
+  let extractOpts = {};
+  let token = null;
+  try {
+    const cfg = loadConfig({});
+    extractOpts = cfg.extract;
+    token = cfg.ingestToken;
+  } catch { /* 无配置也可跑，只用默认提取规则 */ }
+  const server = startIngest({
+    port,
+    token,
+    extractOpts,
+    deliver: (hit, text) => {
+      let via = null;
+      via = copyToClipboard(hit.code);
+      appendHistory({ code: hit.code, account: 'ingest', from: 'sms-bridge', subject: text.slice(0, 80) });
+      console.log(`✅ [ingest] 验证码 ${hit.code}（置信度 ${hit.confidence.toFixed(2)}）→ ${via ? `剪贴板（${via}）` : '仅留档'}`);
+    },
+  });
+  server.on('error', (e) => {
+    console.error(`ingest 启动失败: ${e.message}`);
+    process.exitCode = 1;
+  });
+  console.log(`短信桥接已启动: http://127.0.0.1:${port}（仅本机回环${token ? '，token 鉴权已启用' : '，未设 ingestToken'}）`);
+  console.log('用法: curl -X POST http://127.0.0.1:' + port + ' -d \'{"text":"【短信】您的验证码是 654321…"}\'');
+  console.log('手机端：任意可 HTTP 转发的短信/通知工具（Tasker/Join/短信转发器）POST 到此地址即可');
+  return new Promise(() => {}); // 永驻
+}
+
+function cmdHotkey(argv) {
+  const sub = argv[0] || 'install';
+  if (sub === 'uninstall') {
+    const r = uninstallHotkey();
+    console.log(r.removed.length ? `✅ 已移除热键守护:\n   ${r.removed.join('\n   ')}` : '没有找到已安装的热键守护');
+    return 0;
+  }
+  const r = installHotkey();
+  if (!r.ok) {
+    console.error(r.hint);
+    return 1;
+  }
+  console.log('✅ 全局热键已安装（Ctrl+Alt+V = 重贴最近验证码）:');
+  for (const p of r.installed) console.log('   ' + p);
+  return 0;
+}
+
+function cmdTray() {
+  const r = startTray();
+  if (!r.ok) {
+    console.error(r.hint);
+    return 1;
+  }
+  console.log(`✅ 托盘已启动（新验证码气泡提示；右键菜单可复制最新/打开数据目录）｜${r.ps1}`);
+  return 0;
+}
+
 /** run 的配置等待：未配置时每 60s 重试，便于"先装服务后填凭证" */
 function loadConfigWithWait() {
   const tryOnce = () => {
@@ -368,8 +489,12 @@ async function main() {
     case 'history': return cmdHistory(argv);
     case 'test': return cmdTest(argv);
     case 'secret': return cmdSecret(argv);
+    case 'accounts': return cmdAccounts(argv);
+    case 'ingest': return cmdIngest(argv);
+    case 'tray': return cmdTray();
+    case 'hotkey': return cmdHotkey(argv);
     case 'providers': return cmdProviders(argv);
-    case 'doctor': return cmdDoctor();
+    case 'doctor': return cmdDoctor(argv);
     case 'install-service': {
       const r = installService();
       console.log('✅ 已安装开机自启:');

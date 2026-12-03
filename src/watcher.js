@@ -10,8 +10,9 @@ import { simpleParser } from 'mailparser';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { extractCode, stripHtml } from './extract.js';
+import { extractCode, stripHtml, meetsConfidence } from './extract.js';
 import { copyToClipboard } from './clipboard.js';
+import { sendPaste } from './autopaste.js';
 import { notify } from './notify.js';
 import { refreshAccessToken } from './config.js';
 import { StateStore } from './state.js';
@@ -76,7 +77,8 @@ async function session(acc, cfg, state) {
             const body = parsed.text || stripHtml(parsed.html || '');
             const hit = extractCode(subject, body, cfg.extract);
             state.mark(acc.id, msg.uid); // 无论是否命中都记账，避免重复扫描
-            if (hit) deliver(acc, hit, subject, parsed);
+            if (hit && meetsConfidence(hit, cfg.minConfidence)) deliver(acc, hit, subject, parsed);
+            else if (hit) logger.info(`[${acc.name}] 命中 ${hit.code} 但置信度 ${hit.confidence.toFixed(2)} < minConfidence，跳过`);
             if (acc.markSeen ?? cfg.markSeen) {
               // 仅在用户显式开启时回写已读（默认不动邮箱）
               await client.messageFlagsAdd(msg.uid, ['\\Seen'], { uid: true }).catch(() => {});
@@ -97,6 +99,9 @@ async function session(acc, cfg, state) {
     const from = parsed.from?.value?.[0]?.address || parsed.from?.text || '';
     let via = null;
     if (cfg.clipboard) via = copyToClipboard(hit.code);
+    if (via && cfg.autoPaste) {
+      setTimeout(() => sendPaste(), 200); // 稍等焦点窗口就绪再发 Ctrl+V
+    }
     try {
       fs.mkdirSync(path.dirname(LAST_CODE_FILE), { recursive: true });
       fs.writeFileSync(LAST_CODE_FILE, `${hit.code}\n`, 'utf8');
@@ -153,6 +158,36 @@ export async function runAccount(acc, cfg, { state, stopSignal }) {
       await sleep(wait);
       wait = Math.min(wait * 2, 5 * 60 * 1000);
     }
+  }
+}
+
+/**
+ * 真实登录验证（对齐 OTPeek/PhoneLinkCode 的"保存前验证"，差距 #10）。
+ * 完整走一遍 IMAP 登录（含 OAuth2 刷新），成功才说明凭证可用。
+ * @returns {Promise<{ok: boolean, err?: string, caps?: string}>}
+ */
+export async function probeLogin(acc, cfg = {}) {
+  const auth = await buildAuth(acc).catch((e) => ({ __err: e.message }));
+  if (auth.__err) return { ok: false, err: auth.__err };
+  const client = new ImapFlow({
+    host: acc.imap.host,
+    port: acc.imap.port,
+    secure: acc.imap.secure,
+    auth,
+    logger: false,
+    socketTimeout: 20000,
+    proxy: acc.proxy || cfg.proxy || undefined,
+    tls: { rejectUnauthorized: true },
+  });
+  try {
+    await client.connect();
+    await client.noop();
+    const caps = [...client.capabilities].slice(0, 8).join(' ');
+    await client.logout().catch(() => {});
+    return { ok: true, caps };
+  } catch (e) {
+    try { await client.logout(); } catch { /* ignore */ }
+    return { ok: false, err: e.message };
   }
 }
 

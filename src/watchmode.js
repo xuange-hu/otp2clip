@@ -5,7 +5,7 @@
  */
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
-import { extractCode, stripHtml } from './extract.js';
+import { extractCode, stripHtml, meetsConfidence } from './extract.js';
 import { buildAuth } from './watcher.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -53,7 +53,7 @@ export async function watchForCode(acc, cfg, opts = {}) {
         const subject = parsed.subject || '';
         const body = parsed.text || stripHtml(parsed.html || '');
         const hit = extractCode(subject, body, cfg.extract);
-        if (hit) {
+        if (hit && meetsConfidence(hit, cfg.minConfidence)) {
           found = {
             code: hit.code,
             subject,
