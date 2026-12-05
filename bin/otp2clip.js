@@ -216,29 +216,53 @@ async function cmdGet(argv) {
     console.error(`配置错误: ${e.message}`);
     return 1;
   }
-  let acc = cfg.accounts[0];
+
+  // 未指定 --account 时扫描全部账号，取全局最新的一个（多账号也能一次命中）
+  let targets;
   if (accName) {
-    acc = cfg.accounts.find((a) => a.name === accName || a.user === accName);
+    const acc = cfg.accounts.find((a) => a.name === accName || a.user === accName);
     if (!acc) {
       console.error(`未找到账号 ${accName}，可选：${cfg.accounts.map((a) => a.name).join('、')}`);
       return 1;
     }
+    targets = [acc];
+  } else {
+    targets = cfg.accounts;
   }
+
   try {
-    const hit = await getLatestCode(acc, cfg);
-    if (!hit) {
+    const hits = [];
+    const errors = [];
+    for (const acc of targets) {
+      try {
+        const hit = await getLatestCode(acc, cfg);
+        if (hit) hits.push({ ...hit, accName: acc.name });
+      } catch (e) {
+        errors.push(`[${acc.name}] ${e.message}`);
+      }
+    }
+    const latest = hits.length
+      ? hits.reduce((a, b) => (new Date(b.date || 0) > new Date(a.date || 0) ? b : a))
+      : null;
+
+    if (!latest) {
       if (raw) return 3;
-      console.error(`[${acc.name}] 最近 ${cfg.maxAgeHours}h 内没有找到验证码邮件`);
+      if (targets.length === 1) {
+        console.error(`[${targets[0].name}] 最近 ${cfg.maxAgeHours}h 内没有找到验证码邮件`);
+      } else {
+        console.error(`最近 ${cfg.maxAgeHours}h 内在 ${targets.length} 个账号里都没有找到验证码邮件`);
+      }
+      for (const e of errors) console.error(e);
       return 3;
     }
     if (raw) {
-      process.stdout.write(hit.code + '\n');
+      process.stdout.write(latest.code + '\n');
       return 0;
     }
     let via = null;
-    if (!noCopy && cfg.clipboard) via = copyToClipboard(hit.code);
+    if (!noCopy && cfg.clipboard) via = copyToClipboard(latest.code);
     if (via && cfg.autoPaste) sendPaste();
-    console.log(`验证码: ${hit.code}｜${hit.from}｜${hit.subject.slice(0, 40)}`);
+    console.log(`验证码: ${latest.code}｜${latest.from}｜${latest.subject.slice(0, 40)}｜[${latest.accName}]`);
     console.log(noCopy ? '（--no-copy：未写剪贴板）' : via ? `✅ 已写入剪贴板（${via}）${cfg.autoPaste ? '，并已自动粘贴' : ''}` : '⚠️ 剪贴板写入失败，仅显示');
     return 0;
   } catch (e) {

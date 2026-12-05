@@ -34,7 +34,7 @@ export function buildAuth(acc) {
 }
 
 /** 单个账号的一轮会话（断线抛错，由 runAccount 重连） */
-async function session(acc, cfg, state) {
+async function session(acc, cfg, state, hooks = {}) {
   const auth = await buildAuth(acc);
   const client = new ImapFlow({
     host: acc.imap.host,
@@ -54,6 +54,7 @@ async function session(acc, cfg, state) {
 
   await client.connect();
   logger.info(`[${acc.name}] 已连接 ${acc.imap.host}:${acc.imap.port}（${acc.user}）`);
+  hooks.onUp?.(); // 连上即通知外层重置退避，别再等 5 分钟
 
   const lock = await client.getMailboxLock('INBOX');
   // UIDVALIDITY 变化（服务器重建文件夹）时 UID 会复用，必须清空本地记账
@@ -149,9 +150,11 @@ async function session(acc, cfg, state) {
 /** 单账号守护：断线指数退避重连，永不放弃 */
 export async function runAccount(acc, cfg, { state, stopSignal }) {
   let wait = 5000;
+  // session() 内部是死循环，只有断线才返回；连上即由 onUp 重置退避基数
+  const hooks = { onUp: () => { wait = 5000; } };
   while (!stopSignal.stopped) {
     try {
-      await session(acc, cfg, state);
+      await session(acc, cfg, state, hooks);
       wait = 5000;
     } catch (e) {
       logger.warn(`[${acc.name}] 会话结束: ${e.message}，${Math.round(wait / 1000)}s 后重连`);

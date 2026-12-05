@@ -16,3 +16,7 @@ android/.idea/
 android/captures/
 *.apk
 *.aab
+
+# 测试临时文件
+/test/*.mjs
+/test/*.cjs
