@@ -173,3 +173,28 @@ test('StateStore: UIDVALIDITY 变化清空记账', async () => {
     try { fs.unlinkSync(f); } catch { /* ignore */ }
   }
 });
+
+test('StateStore: BigInt UIDVALIDITY 不炸序列化（真实事故）', async () => {
+  // imapflow 的 uidValidity 是 BigInt；曾导致 JSON.stringify 抛
+  // "Do not know how to serialize a BigInt" → 账本永远写不进去 → 去重失效
+  // → 每次 IDLE 事件把所有邮件重投一遍（验证码被反复复制）。
+  const { StateStore } = await import('../src/state.js');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const f = path.join(os.tmpdir(), `otp2clip-test-bigint-${process.pid}.json`);
+  try {
+    const s1 = new StateStore(f);
+    s1.ensureValidity('acc', 1796465590n); // BigInt，模拟 imapflow 返回值
+    s1.mark('acc', 726);
+    assert.equal(fs.existsSync(f), true, '账本必须真的落盘');
+    assert.equal(s1.seen('acc', 726), true);
+
+    // 重启后：读回是字符串，与 BigInt 比较必须判定相同（不能误清账本）
+    const s2 = new StateStore(f);
+    s2.ensureValidity('acc', 1796465590n);
+    assert.equal(s2.seen('acc', 726), true, '重启后同 UIDVALIDITY 不应清空账本');
+  } finally {
+    try { fs.unlinkSync(f); } catch { /* ignore */ }
+  }
+});

@@ -21,6 +21,8 @@ import * as logger from './log.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const LAST_CODE_FILE = path.join(os.homedir(), '.otp2clip', 'last-code.txt');
+// 跨重连的投递去重表（模块级，不随 session 重建而清空）
+const recentDeliveries = new Map(); // key: `${accId}::${code}` -> 时间戳
 
 export function buildAuth(acc) {
   if (acc.oauth2 && (acc.oauth2.accessToken || acc.oauth2.refreshToken)) {
@@ -48,6 +50,8 @@ async function session(acc, cfg, state, hooks = {}) {
   });
 
   let draining = null;
+  // 进程内认领集合：防止并发 drain（exists 事件 + 主循环）重复投递同一封
+  const inFlight = new Set();
   let closed = false;
   client.on('error', (e) => logger.warn(`[${acc.name}] IMAP 错误: ${e.message}`));
   client.on('close', () => { closed = true; });
@@ -68,7 +72,15 @@ async function session(acc, cfg, state, hooks = {}) {
       try {
         // 按时间窗搜（而不是 seen:false）：邮件在手机/网页端被读过也照常提取
         const uids = await client.search({ since }, { uid: true });
-        const todo = (uids || []).filter((u) => !state.seen(acc.id, u)).sort((x, y) => x - y);
+        // 先"认领"再投递：并发 drain / 重连后重复 drain 时，第二次看到已记账的 UID 会跳过。
+        // 若等到 fetch+解析完才 mark，两个并发 drain 会拿到同一批 todo 并各投一次。
+        const todo = [];
+        for (const u of (uids || []).sort((x, y) => x - y)) {
+          if (!state.seen(acc.id, u) && !inFlight.has(u)) {
+            inFlight.add(u);   // 进程内认领（跨重连仍有效）
+            todo.push(u);
+          }
+        }
         if (todo.length === 0) return;
         for await (const msg of client.fetch(todo, { source: true }, { uid: true })) {
           if (msg.uid === undefined) continue;
@@ -87,6 +99,8 @@ async function session(acc, cfg, state, hooks = {}) {
           } catch (e) {
             logger.warn(`[${acc.name}] 解析 UID ${msg.uid} 失败: ${e.message}`);
             state.mark(acc.id, msg.uid); // 坏信不重试，避免死循环
+          } finally {
+            inFlight.delete(msg.uid);
           }
         }
       } finally {
@@ -98,6 +112,22 @@ async function session(acc, cfg, state, hooks = {}) {
 
   function deliver(acc2, hit, subject, parsed) {
     const from = parsed.from?.value?.[0]?.address || parsed.from?.text || '';
+    // 最后一道闸：同一 (账号, 码) 在 90 秒内只投递一次。
+    // UID 账本 + inFlight 已挡掉绝大多数重复，但 IDLE 事件与主循环在极端时序下
+    // 仍可能让同一封信走两遍（实测 5 秒内重复复制同一码）。重复复制虽不致命，
+    // 但会把用户剪贴板里的新内容覆盖成旧码，体验上等同于出错。
+    const dedupKey = `${acc2.id}::${hit.code}`;
+    const now = Date.now();
+    const prev = recentDeliveries.get(dedupKey);
+    if (prev && now - prev < 90_000) {
+      logger.info(`[${acc2.name}] 验证码 ${hit.code} 已在 ${Math.round((now - prev) / 1000)}s 前投递过，跳过重复`);
+      return;
+    }
+    recentDeliveries.set(dedupKey, now);
+    if (recentDeliveries.size > 200) {
+      for (const [k, t] of recentDeliveries) if (now - t > 600_000) recentDeliveries.delete(k);
+    }
+
     let via = null;
     if (cfg.clipboard) via = copyToClipboard(hit.code);
     if (via && cfg.autoPaste) {

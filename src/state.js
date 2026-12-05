@@ -35,14 +35,17 @@ export class StateStore {
   ensureValidity(accountId, uidValidity) {
     const b = this.#bucket(accountId);
     if (uidValidity == null) return;
+    // 统一按字符串比较：imapflow 给的是 BigInt，落盘后读回是字符串，
+    // 直接用 !== 会 1n !== "1" 恒成立 → 每次启动都误清账本并重投一遍。
+    const v = String(uidValidity);
     if (b.uidValidity == null) {
-      b.uidValidity = uidValidity;
+      b.uidValidity = v;
       this.save();
       return;
     }
-    if (b.uidValidity !== uidValidity) {
+    if (String(b.uidValidity) !== v) {
       b.uids = [];
-      b.uidValidity = uidValidity;
+      b.uidValidity = v;
       this.save();
     }
   }
@@ -63,7 +66,18 @@ export class StateStore {
   save() {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(this.file, JSON.stringify(this.data), 'utf8');
-    } catch { /* ignore */ }
+      // uidValidity 来自 imapflow，可能是 BigInt —— JSON.stringify 直接抛错
+      // （Do not know how to serialize a BigInt），会让账本永远写不进去、
+      // 去重失效、同一封邮件被反复投递。统一把 BigInt 序列化为字符串。
+      const json = JSON.stringify(this.data, (_k, v) => (typeof v === 'bigint' ? v.toString() : v));
+      fs.writeFileSync(this.file, json, 'utf8');
+    } catch (e) {
+      // 去重账本写失败会导致同一封邮件被反复投递（重复复制验证码）。
+      // 不再静默吞掉：记一次可见告警，便于诊断（沙箱/权限/磁盘满等）。
+      if (!this._saveWarned) {
+        this._saveWarned = true;
+        process.stderr.write(`[state] 去重账本写入失败(${this.file}): ${e.code || e.message}\n`);
+      }
+    }
   }
 }
