@@ -91,6 +91,18 @@ test('防误报：error code / serial 不是验证码', () => {
   assert.equal(extractCode('', 'serial code: AB123456'), null);
 });
 
+test('防误报：关键词不能命中单词内部（otp2clip / otpify）', () => {
+  // 真实事故：GitHub CI 通知主题「[xuange-hu/otp2clip] Run failed: CI - master」
+  // 曾被 P1 的 otp 关键词从 otp2clip 内部命中，把 "2clip" 当验证码（置信度 0.98）
+  assert.equal(extractCode('[xuange-hu/otp2clip] Run failed: CI - master', ''), null);
+  assert.equal(extractCode('', 'Run failed: CI - master (otp2clip build)'), null);
+  assert.equal(extractCode('', 'otpify service degraded'), null);
+  assert.equal(extractCode('', 'passcode123 changed'), null);
+  // 但真正以 otp 结尾的正常句式仍要能提取
+  const ok = extractCode('', 'Your OTP is 556677');
+  assert.equal(ok && ok.code, '556677');
+});
+
 test('防误报不误伤：正常验证码仍提取', () => {
   const r = extractCode('', 'Your verification code is 482913');
   assert.equal(r.code, '482913');

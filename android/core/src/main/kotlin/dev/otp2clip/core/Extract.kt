@@ -48,13 +48,14 @@ object Extract {
     // 高精度模式：按顺序尝试，第一个命中即返回
     val DEFAULT_PATTERNS: List<Regex> = listOf(
         // P1 关键词在前：「验证码: 123456」「verification code is 482913」
+        // P1 关键词在前：(?![0-9A-Za-z]) 防止 otp2clip / otpify 词内误命中
         Regex(
-            "(?:$KW)[^0-9A-Za-z]{0,8}(?:是|为|:|：|=|is|es|é|são)?\\s*[“\"'`]?([0-9A-Za-z]{4,8})(?![0-9A-Za-z])(?!\\s*(?:$NEG_AFTER))",
+            "(?:$KW)(?![0-9A-Za-z])[^0-9A-Za-z]{0,8}(?:是|为|:|：|=|is|es|é|são)?\\s*[“\"'`]?([0-9A-Za-z]{4,8})(?![0-9A-Za-z])(?!\\s*(?:$NEG_AFTER))",
             RegexOption.IGNORE_CASE,
         ),
-        // P2 代码在前：「123456 是您的验证码」
+        // P2 代码在前，同样补右边界
         Regex(
-            "([0-9A-Za-z]{4,8})(?![0-9A-Za-z])\\s*(?:是|为|is|es|это)?\\s*(?:您的|你的|the|your|su|sua|seu)?\\s*(?:$KW)",
+            "([0-9A-Za-z]{4,8})(?![0-9A-Za-z])\\s*(?:是|为|is|es|это)?\\s*(?:您的|你的|the|your|su|sua|seu)?\\s*(?:$KW)(?![0-9A-Za-z])",
             RegexOption.IGNORE_CASE,
         ),
         // P3 通用键值：「code: X7K2M9」「pin = 4821」
