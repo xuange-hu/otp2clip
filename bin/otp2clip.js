@@ -11,7 +11,7 @@ import { extractCode, stripHtml } from '../src/extract.js';
 import { copyToClipboard, clipboardAvailable } from '../src/clipboard.js';
 import { PROVIDERS, guessProvider } from '../src/providers.js';
 import { loadConfig, HOME_DIR } from '../src/config.js';
-import { installService, uninstallService } from '../src/service.js';
+import { installService, uninstallService, healDaemonVbs } from '../src/service.js';
 import { runAll, probeLogin } from '../src/watcher.js';
 import { getLatestCode, listRecentMessages } from '../src/oneshot.js';
 import { watchForCode } from '../src/watchmode.js';
@@ -519,6 +519,14 @@ async function cmdRun() {
   } catch (e) {
     console.error(e.message);
     return 1;
+  }
+  // 自愈：守护 VBS 里记录的 node 路径若已失效（Node 升级后常见），就地重写
+  if (process.platform === 'win32') {
+    try {
+      if (typeof healDaemonVbs === 'function' && healDaemonVbs()) {
+        console.log('🔧 检测到守护脚本中的 node 路径失效，已自动修复');
+      }
+    } catch { /* 不影响主流程 */ }
   }
   runAll(cfg);
   // 顺带起控制面板（仅本机回环；冲突端口则静默跳过）
