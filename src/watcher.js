@@ -44,7 +44,11 @@ async function session(acc, cfg, state, hooks = {}) {
     secure: acc.imap.secure,
     auth,
     logger: false,
-    socketTimeout: 0, // 长连接，不因空闲断开
+    // socketTimeout 注意：库内部是 `Number(opt) || 默认值`，写 0 会被 || 吞掉、
+    // 回落成 5 分钟硬超时（实测每 10 分钟必断一次）。这里显式给一个长值，
+    // 并配合 maxIdleTime 让 IDLE 在服务器静默断开前主动返回，避免被动挨断。
+    socketTimeout: Number(cfg.socketTimeoutMs) || 25 * 60 * 1000,
+    maxIdleTime: Number(cfg.maxIdleMs) || 4 * 60 * 1000,
     proxy: acc.proxy || cfg.proxy || undefined,
     tls: { rejectUnauthorized: true },
   });
@@ -157,8 +161,11 @@ async function session(acc, cfg, state, hooks = {}) {
     if (supportsIdle) {
       for (;;) {
         await drain();
+        // IDLE 到期或被推送后主动 NOOP 一次：既是心跳（防服务器静默踢线），
+        // 也顺手确认连接仍可用，让 closed 检测更早生效。
         await client.idle().catch(() => {}); // 有新邮件/超时即返回
         if (closed) throw new Error('连接已关闭');
+        await client.noop().catch(() => {});
         await sleep(300);
       }
     } else {
