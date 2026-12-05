@@ -25,7 +25,25 @@ import { startTray } from '../src/tray.js';
 import { sendPaste } from '../src/autopaste.js';
 import { appendHistory } from '../src/history.js';
 import { startUiServer } from '../src/ui.js';
+import * as logger from '../src/log.js';
 const VERSION = '1.4.0';
+
+/**
+ * 守护进程兜底：常驻监听进程绝不能因为某个漏网的 Promise 拒绝而整体退出。
+ * Node 15+ 默认把未捕获 rejection 升级为进程终止 —— 这正是守护"静默退出、
+ * 日志里一句报错都没有"的真凶（进程在写日志之前就已经死了）。
+ * 这里接管并落日志，进程继续跑；真正的重连逻辑在 watcher 里做。
+ */
+// 尽早把日志指向 ~/.otp2clip/otp2clip.log，保证早期异常也能留痕
+try { logger.setLogFile(path.join(HOME_DIR, 'otp2clip.log')); } catch { /* ignore */ }
+
+process.on('unhandledRejection', (reason) => {
+  const msg = reason instanceof Error ? (reason.stack || reason.message) : String(reason);
+  try { logger.error(`未捕获的 Promise 拒绝（已拦截，进程继续）: ${msg}`); } catch { /* ignore */ }
+});
+process.on('uncaughtException', (err) => {
+  try { logger.error(`未捕获异常（已拦截，进程继续）: ${err?.stack || err}`); } catch { /* ignore */ }
+});
 
 function help() {
   console.log(`otp2clip v${VERSION} — 把邮箱验证码自动复制到剪贴板
