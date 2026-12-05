@@ -198,3 +198,32 @@ test('StateStore: BigInt UIDVALIDITY 不炸序列化（真实事故）', async (
     try { fs.unlinkSync(f); } catch { /* ignore */ }
   }
 });
+
+test('连接参数不变量：maxIdleTime 必须显著小于 socketTimeout', async () => {
+  // 真实事故：socketTimeout 写 0 想表达"永不超时"，但库内部是
+  // `Number(opt) || 默认值`，0 是 falsy → 回落 5 分钟硬超时，
+  // IDLE 挂 5 分钟必超 → 实测每 10 分钟断一次连接。
+  // 这里从源码里取出两个值做静态校验，防止以后有人再改回危险组合。
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(new URL('../src/watcher.js', import.meta.url), 'utf8');
+
+  // 不用字面正则（易被转义搞坏），改用字符串查找 + 数字解析，等价且稳健
+  const grab = (key) => {
+    const i = src.indexOf(key + ':');
+    if (i < 0) return null;
+    const seg = src.slice(i, i + 200);
+    const m = seg.match(/(\d+)\s*\*\s*60\s*\*\s*1000/);
+    return m ? Number(m[1]) : null;
+  };
+  const stMin = grab('socketTimeout');
+  const miMin = grab('maxIdleTime');
+  assert.ok(stMin !== null, 'socketTimeout 应显式给分钟级正数，而不是 0');
+  assert.ok(miMin !== null, 'maxIdleTime 应显式设置');
+
+  const socketMs = stMin * 60 * 1000;
+  const idleMs = miMin * 60 * 1000;
+
+  assert.notEqual(stMin, 0, 'socketTimeout 分钟数不能是 0（会被 || 吞掉）');
+  assert.ok(socketMs > 10 * 60 * 1000, `socketTimeout 应大于 10 分钟，实际 ${stMin} 分钟`);
+  assert.ok(idleMs < socketMs / 2, 'maxIdleTime 必须远小于 socketTimeout，否则 IDLE 会被超时打断');
+});
