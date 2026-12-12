@@ -8,8 +8,15 @@ import os from 'node:os';
 import path from 'node:path';
 
 const LOCK_DIR = path.join(os.homedir(), '.otp2clip');
-const LOCK_FILE = path.join(LOCK_DIR, 'otp2clip.lock');
 let acquired = false; // 本进程内只允许一次
+
+/**
+ * 锁文件路径。支持 OTP2CLIP_LOCK_FILE 覆盖——单测必须用它指向临时文件，
+ * 否则"守护进程正在运行"这一最正常的状态会让 acquireLock 测试直接变红。
+ */
+function lockFile() {
+  return process.env.OTP2CLIP_LOCK_FILE || path.join(LOCK_DIR, 'otp2clip.lock');
+}
 
 function alive(pid) {
   try {
@@ -26,20 +33,21 @@ function alive(pid) {
  */
 export function acquireLock() {
   if (acquired) throw new Error('otp2clip 已在运行（本进程内重复获取锁）');
-  fs.mkdirSync(LOCK_DIR, { recursive: true });
+  const file = lockFile();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   let old = null;
   try {
-    old = Number(fs.readFileSync(LOCK_FILE, 'utf8').trim());
+    old = Number(fs.readFileSync(file, 'utf8').trim());
   } catch { /* 无锁文件 */ }
   if (old && Number.isInteger(old) && alive(old) && old !== process.pid) {
     throw new Error(`otp2clip 已在运行（pid ${old}）。取一次性验证码请用 \`otp2clip get\``);
   }
-  fs.writeFileSync(LOCK_FILE, String(process.pid), 'utf8');
+  fs.writeFileSync(file, String(process.pid), 'utf8');
   acquired = true;
   const release = () => {
     acquired = false;
     try {
-      if (fs.readFileSync(LOCK_FILE, 'utf8').trim() === String(process.pid)) fs.unlinkSync(LOCK_FILE);
+      if (fs.readFileSync(file, 'utf8').trim() === String(process.pid)) fs.unlinkSync(file);
     } catch { /* ignore */ }
   };
   process.on('exit', release);

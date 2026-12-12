@@ -25,7 +25,13 @@ test('pickLatest: 缺 date 的条目按 0 处理', () => {
   assert.equal(pickLatest(hits).code, 'BBBBBB');
 });
 
+// 单测绝不能碰真实的 ~/.otp2clip/otp2clip.lock：
+// 开发机上守护进程通常正在运行，真实锁会让这些用例必然失败。
+const TMP_LOCK = path.join(os.tmpdir(), `otp2clip-test-lock-${process.pid}.lock`);
+process.env.OTP2CLIP_LOCK_FILE = TMP_LOCK;
+
 test('acquireLock: 双开被拒，release 后可再获取', () => {
+  try { fs.unlinkSync(TMP_LOCK); } catch { /* ignore */ }
   const release = acquireLock();
   assert.throws(() => acquireLock(), /已在运行/);
   release();
@@ -35,11 +41,11 @@ test('acquireLock: 双开被拒，release 后可再获取', () => {
 });
 
 test('acquireLock: 陈旧锁（死 PID）可被接管', () => {
-  const lockFile = path.join(os.homedir(), '.otp2clip', 'otp2clip.lock');
-  fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+  fs.mkdirSync(path.dirname(TMP_LOCK), { recursive: true });
   // 999999 是不可能存活的 PID（Windows PID 上限远小于它按 32 位循环，此值高频安全）
-  fs.writeFileSync(lockFile, '999999999', 'utf8');
+  fs.writeFileSync(TMP_LOCK, '999999999', 'utf8');
   const release = acquireLock();
   assert.ok(typeof release === 'function');
   release();
+  try { fs.unlinkSync(TMP_LOCK); } catch { /* ignore */ }
 });
