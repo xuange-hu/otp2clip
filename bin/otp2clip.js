@@ -26,7 +26,7 @@ import { sendPaste } from '../src/autopaste.js';
 import { appendHistory } from '../src/history.js';
 import { startUiServer } from '../src/ui.js';
 import * as logger from '../src/log.js';
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 
 /**
  * 守护进程兜底：常驻监听进程绝不能因为某个漏网的 Promise 拒绝而整体退出。
@@ -155,7 +155,7 @@ function cmdProviders(argv) {
   return 0;
 }
 
-function probeTls(host, port, timeoutMs = 6000) {
+function probeTls(host, port, timeoutMs = 15000) {
   return new Promise((resolve) => {
     const sock = tls.connect({ host, port, servername: host, rejectUnauthorized: false }, () => {
       sock.end();

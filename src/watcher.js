@@ -194,7 +194,11 @@ export async function runAccount(acc, cfg, { state, stopSignal }) {
       await session(acc, cfg, state, hooks);
       wait = 5000;
     } catch (e) {
-      logger.warn(`[${acc.name}] 会话结束: ${e.message}，${Math.round(wait / 1000)}s 后重连`);
+      // QQ 等服务器对 IMAP 会话有 2 小时上限，到点必然断开并立刻重连成功。
+      // 这类"预期内断开"降为 INFO，避免日志里满屏 WARN 让人误以为故障。
+      const expected = e.message === '连接已关闭';
+      const line = `[${acc.name}] 会话结束: ${e.message}，${Math.round(wait / 1000)}s 后重连`;
+      if (expected) logger.info(line); else logger.warn(line);
       await sleep(wait);
       wait = Math.min(wait * 2, 5 * 60 * 1000);
     }

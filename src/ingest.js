@@ -27,6 +27,23 @@ export function handleIngestText(text, extractOpts = {}) {
 export function startIngest({ port = 8787, token = null, extractOpts = {}, deliver = null } = {}) {
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    // 挡掉浏览器发起的跨站 POST：浏览器的跨源请求一定带 Origin，
+    // 而 Tasker / curl / 自写转发器不会带。少了这道闸，
+    // 任意网页都能往 8787 灌一段"验证码"，把你的剪贴板内容做掉。
+    const origin = req.headers.origin;
+    if (origin) {
+      let ok = false;
+      try {
+        const u = new URL(origin);
+        ok = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(u.hostname.toLowerCase());
+      } catch { ok = false; }
+      if (!ok) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'origin not allowed' }));
+        return;
+      }
+    }
     if (req.method === 'GET' && url.pathname.startsWith('/health')) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, service: 'otp2clip-ingest' }));

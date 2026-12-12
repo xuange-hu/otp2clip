@@ -1,6 +1,6 @@
 {
   "name": "otp2clip",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "把邮箱验证码自动复制到剪贴板 — 多邮箱 IMAP 验证码监听器 + 本地控制面板 / Auto-copy email OTP codes to clipboard",
   "main": "index.js",
   "directories": {
@@ -9,7 +9,8 @@
   },
   "scripts": {
     "start": "node bin/otp2clip.js run",
-    "test": "node --test \"test/**/*.test.js\""
+    "test": "node --test \"test/**/*.test.js\"",
+    "e2e": "node scripts/e2e-live.mjs"
   },
   "keywords": [
     "otp",

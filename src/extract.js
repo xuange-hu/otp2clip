@@ -5,16 +5,29 @@
  *
  * 设计参考 OpenOTP 的 claimer 思路：URL / IP / 日期 / 金额 / 电话等
  * "属于别的东西"的 token 先被圈走，剩下的才有资格当验证码候选。
+ *
+ * 2026-12 修订（v1.5.0）：修复"把普通单词当验证码"的结构性缺陷。
+ *   事故样本：`Your Discord verification code is: 482913` → 取成 `Discord`（置信度 0.98）
+ *   `Your one-time password is: 12345678` → 取成 `Your`
+ *   `Ihr Bestätigungscode lautet 482913` → 取成 `lautet`
+ *   根因两条：① 捕获组 [0-9A-Za-z]{4,8} 不要求含数字，任何 4~8 位单词都合法；
+ *            ② P2 允许 token 与关键词零间隔，句式「X your … code」必然吃掉 X。
+ *   修法：内置模式统一过 looksLikeCode() 形态闸（必须含至少一个数字），
+ *        并补齐 code is: / 登录验证码 / 分段码 / 拉丁填充词 等真实句式。
  */
 
 // 验证码关键词（中/英/日/韩/西/葡/俄/意/德/法/荷/土）
 const KW = [
   // 中文
-  '验证码', '校验码', '校验代码', '验证代码', '动态码', '动态密码', '安全码', '短信码', '登录码', '登陆码', '邮件验证码', '短信验证码',
+  '验证码', '校验码', '校验代码', '验证代码', '动态码', '动态密码', '安全码', '短信码', '登录码', '登陆码',
+  '邮件验证码', '短信验证码', '登录验证码', '登陆验证码', '动态验证码', '安全验证码', '身份验证码', '支付验证码',
   // 英文
   'verification\\s*code', 'verify\\s*code', 'security\\s*code', 'login\\s*code', 'sign[\\s-]*in\\s*code',
   'one[\\s-]*time\\s*(?:code|password|pin)', 'otp', 'otc', '2fa\\s*code', 'mfa\\s*code', 'passcode',
   'authentication\\s*code', 'auth\\s*code', 'confirmation\\s*code', 'access\\s*code', 'email\\s*code',
+  // 裸 code 放在最后：靠 NEG_BEFORE 词表（promo/zip/order/tracking…）挡住非验证码场景。
+  // 真实缺口：Apple 的「Your Apple ID Code is: 482913」只有裸 code，此前整封漏检。
+  'code',
   // 德 / 法 / 意 / 西 / 葡 / 荷 / 土
   'Bestätigungscode', 'code\\s*de\\s*v[ée]rification', 'codice\\s*di\\s*(?:verifica|conferma|accesso)',
   'c[oó]digo\\s*de\\s*(?:verificaci[oó]n|verifica|acesso|acceso|confirmaci[oó]n|confirmaç[aã]o)',
@@ -25,36 +38,87 @@ const KW = [
   'код\\s*подтверждения', 'проверочный\\s*код', 'код\\s*безопасности',
 ].join('|');
 
+// 关键词与码值之间允许出现的连接词（德语 lautet / 法语 est 等真实写法）
+const CONNECTOR = '(?:是|为|:|：|=|is|es|é|são|lautet|ist|est|are)';
+
 // 代码后紧跟这些词通常不是验证码（"5 分钟""2026 年""8 位"）
 const NEG_AFTER = '(?:年|月|日|天|小时|分钟|秒钟|位|个|次|层|楼|期|元|折|张|条|件|页|行|列|排|座|室|栋|单元|路|街|米|公里|kg|GB|MB|TB|%|折|起|以上|以内|以下)';
 
 // 高精度模式：按顺序尝试，第一个命中即返回
 export const DEFAULT_PATTERNS = [
-  // P1 关键词在前：「验证码: 123456」「verification code is 482913」「código de verificación es 112233」
+  // P1 关键词在前：「验证码: 123456」「verification code is 482913」「Code is: 482913」
   // 关键词后加 (?![0-9A-Za-z])：防止 otp2clip / otpify 这类词内部误命中（"otp" + "2clip"）
+  // 连接词后允许再加一个冒号：真实邮件里 "code is: 482913" 极常见
   new RegExp(
-    `(?:${KW})(?![0-9A-Za-z])[^0-9A-Za-z]{0,8}(?:是|为|:|：|=|is|es|é|são)?\\s*[“"'\`]?([0-9A-Za-z]{4,8})(?![0-9A-Za-z])(?!\\s*(?:${NEG_AFTER}))`,
+    `(?:${KW})(?![0-9A-Za-z])[^0-9A-Za-z]{0,8}${CONNECTOR}?\\s*[:：]?\\s*[“"'\`]?([0-9A-Za-z]{4,8})(?![0-9A-Za-z])(?!\\s*(?:${NEG_AFTER}))`,
     'ig',
   ),
-  // P2 代码在前：「123456 是您的验证码」
+  // P2 代码在前：「123456 是您的验证码」「482913 is your login code」
   new RegExp(
-    `([0-9A-Za-z]{4,8})(?![0-9A-Za-z])\\s*(?:是|为|is|es|это)?\\s*(?:您的|你的|the|your|su|sua|seu)?\\s*(?:${KW})(?![0-9A-Za-z])`,
+    `([0-9A-Za-z]{4,8})(?![0-9A-Za-z])\\s*${CONNECTOR}?\\s*(?:您的|你的|the|your|su|sua|seu)?\\s*(?:${KW})(?![0-9A-Za-z])`,
     'ig',
   ),
   // P3 通用键值：「code: X7K2M9」「pin = 4821」
   new RegExp(
-    `\\b(?:code|pin|codice|passcode|código)\\s*(?:is|es|é|:|：|=)\\s*([0-9A-Za-z]{4,8})(?![0-9A-Za-z])`,
+    `\\b(?:code|pin|codice|passcode|código)\\s*(?:is|es|é|:|：|=)\\s*[:：]?\\s*([0-9A-Za-z]{4,8})(?![0-9A-Za-z])`,
+    'ig',
+  ),
+  // P4 拉丁填充词句式：代码在前、中间夹少量英文单词、关键词在后
+  // 真实样本：`G-482913 is your Google verification code`（Google 官方模板）
+  // 只用拉丁字母做填充，天然不会误吃中文正文
+  new RegExp(
+    `([0-9A-Za-z]{4,8})(?![0-9A-Za-z])[\\s,:：-]{0,4}(?:is|are|es|é)?[\\s:：]{0,3}(?:your|the|a|an)?[\\s]{0,3}(?:[A-Za-z]{2,12}[\\s]){0,3}(?:${KW})(?![0-9A-Za-z])`,
     'ig',
   ),
 ];
+
+// 每个内置模式的置信度档位（1 = 关键词锚定高置信，0 = 通用键值次之）
+const PATTERN_TIERS = [1, 1, 0, 1];
+
+// 分段验证码：「验证码 123 456」「您的验证码是 123-456」（银行 / 券商常见）
+// 两个数字段拼接后返回，避免只取到 3 位而被 4 位下限挡掉。
+const SEGMENTED = new RegExp(
+  `(?:${KW})(?![0-9A-Za-z])[^0-9A-Za-z]{0,8}${CONNECTOR}?\\s*[:：]?\\s*(\\d{3,4})[\\s-](\\d{3,4})(?!\\d)`,
+  'i',
+);
 
 const UNIT_TAIL = new RegExp(`^\\s*(?:${NEG_AFTER})`);
 const YEAR_LIKE = /^(?:19|20)\d{2}$/;
 const TOKEN_RE = /[0-9A-Za-z]{4,8}(?![0-9A-Za-z])/g;
 
 // 「code」前紧跟这些修饰词时不是验证码（"tracking code: 123456""zip code: 100080"）
-const NEG_BEFORE = 'error|err|zip|postal|promo|promotional|coupon|discount|tracking|trace|order|serial|batch|voucher|ticket|booking|flight|room|gate|platform|invoice|receipt|campaign|referral|reference|record|file|folder|page|line|item|product|model|version|region|country|reservation|appointment|account|member|student|employee|badge|parking|bus|train|seat|parcel|package|shipment|delivery|lot|consignment|loyalty|gift|prize|draw|transaction|payment|billing|invoice|card|cvv|iban|swift|tax|vat|amount|total|price|cost|phone|tel|fax|ext|area|postcode|checkin|boarding|pnr|locator|claim|case|incident|report|survey|poll|lottery|raffle|draw|contest|entry|registration|signup|subscription|license|activation|warranty|return|rma|exchange|refund';
+const NEG_BEFORE = 'error|err|zip|postal|promo|promotional|coupon|discount|tracking|trace|order|serial|batch|voucher|ticket|booking|flight|room|gate|platform|invoice|receipt|campaign|referral|reference|record|file|folder|page|line|item|product|model|version|region|country|reservation|appointment|account|member|student|employee|badge|parking|bus|train|seat|parcel|package|shipment|delivery|lot|consignment|loyalty|gift|prize|draw|transaction|payment|billing|invoice|card|cvv|iban|swift|tax|vat|amount|total|price|cost|phone|tel|fax|ext|area|postcode|checkin|boarding|pnr|locator|claim|case|incident|report|survey|poll|lottery|raffle|draw|contest|entry|registration|signup|subscription|license|activation|warranty|return|rma|exchange|refund|discount|source|binary|hex|color|country|currency|language|charset|dial|access';
 const NEG_BEFORE_RE = new RegExp(`(?:^|[^0-9A-Za-z])(?:${NEG_BEFORE})\\s*$`, 'i');
+
+/**
+ * 形态闸：验证码至少含一个数字。
+ * 纯字母 token（Discord / Your / lautet / account…）一律不算码——
+ * 这条闸门是 v1.5.0 修掉"把单词贴进剪贴板"的关键。
+ * 字母数字混排（Steam 的 K7F2M、GitHub 的 X7K2M9）因为含数字，照常通过。
+ */
+export function looksLikeCode(s) {
+  if (typeof s !== 'string') return false;
+  if (s.length < 4 || s.length > 8) return false;
+  return /[0-9]/.test(s);
+}
+
+/**
+ * 去掉紧贴 code 值的关键词尾巴，使「前置修饰词」判定能穿过关键词看到修饰词。
+ * 例：`promo code: SAVE20` 的 token 前是 "promo code: "，
+ *     去掉 "code:" 之后才是 "promo "，这时 NEG_BEFORE 才能拦住它。
+ */
+function stripTrailingKeyword(seg) {
+  try {
+    return seg.replace(new RegExp(`(?:${KW})[^0-9A-Za-z]{0,12}$`, 'i'), '');
+  } catch {
+    return seg;
+  }
+}
+
+/** token 前面是否是「订单号/促销码/邮编」这类非验证码语境 */
+function isNegContext(seg) {
+  return NEG_BEFORE_RE.test(seg) || NEG_BEFORE_RE.test(stripTrailingKeyword(seg));
+}
 
 /**
  * Claimer：token 属于别的东西（URL / IP / MAC / 日期 / 金额 / 电话 / 版本号）时圈走。
@@ -101,13 +165,14 @@ function fallbackScan(text) {
   while ((m = TOKEN_RE.exec(text)) !== null) {
     const token = m[0];
     const idx = m.index;
+    if (!looksLikeCode(token)) continue; // 纯字母单词直接出局（v1.5.0 形态闸）
     const before = text.slice(Math.max(0, idx - 48), idx);
     const after = text.slice(idx + token.length, idx + token.length + 24);
 
     const kwBefore = new RegExp(`(?:${KW})[^0-9A-Za-z]{0,12}$`, 'i').test(before);
     const kwAfter = new RegExp(`^(?:是|为|is|es)?\\s*(?:您的|你的|the|your|su|sua|seu)?\\s*(?:${KW})`, 'i').test(after);
     if (!kwBefore && !kwAfter) continue;
-    if (kwBefore && NEG_BEFORE_RE.test(before)) continue; // 「tracking code: 123456」不是验证码
+    if (kwBefore && isNegContext(before)) continue; // 「tracking code: 123456」不是验证码
     if (isClaimed(text, idx, token)) continue; // URL/IP/日期/金额/电话圈走
 
     let score = 0;
@@ -128,7 +193,7 @@ function fallbackScan(text) {
 
 /** 置信度（0~1）：pattern 命中看模式级别，score 命中归一化打分 */
 function confidenceOf(via, detail = 0) {
-  if (via === 'pattern') return detail >= 1 ? 0.98 : 0.9; // P1/P2 关键词锚定 > P3 通用键值
+  if (via === 'pattern') return detail >= 1 ? 0.98 : 0.9; // P1/P2/P4 关键词锚定 > P3 通用键值
   return Math.max(0.5, Math.min(0.85, 0.45 + detail * 0.05)); // 兜底打分 0.5~0.85
 }
 
@@ -144,14 +209,29 @@ export function extractCode(subject, body, opts = {}) {
     ['subject', String(subject || '')],
     ['body', String(body || '')],
   ];
+  const extra = (opts.extraPatterns || []).map((p) => (p instanceof RegExp ? p : new RegExp(p, 'i')));
   const patterns = [
-    ...(opts.extraPatterns || []).map((p) => (p instanceof RegExp ? p : new RegExp(p, 'i'))),
+    ...extra,
     ...DEFAULT_PATTERNS,
   ];
+  // 用户自定义正则由用户负责形态，不套内部闸门；内置模式一律过闸
+  const tiers = [...extra.map(() => 1), ...PATTERN_TIERS];
   const excludes = (opts.excludePatterns || []).map((p) => (p instanceof RegExp ? p : new RegExp(p, 'i')));
 
   for (const [source, text] of sources) {
     if (!text) continue;
+    // 分段码优先于单段模式：「验证码 1234-5678」若先走 P1 只会拿到 "1234"。
+    // 分段模式要求关键词锚定 + 两段纯数字，误报面比单段模式更窄。
+    const seg = SEGMENTED.exec(text);
+    if (seg) {
+      const code = `${seg[1]}${seg[2]}`;
+      const kwAt = seg[0].search(/(?:code|pin|codice|passcode|码|password|otp|otc)/i);
+      const checks = [text.slice(Math.max(0, seg.index - 32), seg.index)];
+      if (kwAt > 0) checks.push(text.slice(Math.max(0, seg.index + kwAt - 32), seg.index + kwAt));
+      if (!checks.some((s2) => isNegContext(s2)) && !excludes.some((x) => x.test(code))) {
+        return { code, source, via: 'pattern', confidence: 0.98 };
+      }
+    }
     for (let pi = 0; pi < patterns.length; pi++) {
       const re = patterns[pi];
       re.lastIndex = 0;
@@ -159,15 +239,14 @@ export function extractCode(subject, body, opts = {}) {
       if (m && m[1]) {
         const code = m[1].trim();
         if (YEAR_LIKE.test(code)) continue;
+        if (pi >= extra.length && !looksLikeCode(code)) continue; // 纯字母单词不是验证码
         // 「tracking code: 123456」这类：code 关键词前有修饰词，不是验证码
         const kwAt = m[0].search(/(?:code|pin|codice|passcode|码|password|otp|otc)/i);
         const checks = [text.slice(Math.max(0, m.index - 32), m.index)];
         if (kwAt > 0) checks.push(text.slice(Math.max(0, m.index + kwAt - 32), m.index + kwAt));
-        if (checks.some((seg) => NEG_BEFORE_RE.test(seg))) continue;
+        if (checks.some((s3) => isNegContext(s3))) continue;
         if (excludes.some((x) => x.test(code) || x.test(m[0]))) continue;
-        // extraPatterns 与 P1/P2 视为高置信（detail=1），P3 通用键值次之（detail=0）
-        const detail = pi < (opts.extraPatterns?.length || 0) + 2 ? 1 : 0;
-        return { code, source, via: 'pattern', confidence: confidenceOf('pattern', detail) };
+        return { code, source, via: 'pattern', confidence: confidenceOf('pattern', tiers[pi]) };
       }
     }
   }

@@ -151,7 +151,7 @@ OTP2CLIP_SECRET=你的QQ邮箱授权码
 | `extract.excludePatterns` | `[]` | 自定义排除正则 |
 | `logFile` | `~/.otp2clip/otp2clip.log` | 日志路径 |
 
-提取策略：关键词锚定高精度正则（主题优先；中/英/日/韩/西/葡/俄/德/法/意/荷/土 12+ 语种）→ claimer 圈走 URL/IP/日期/金额/电话等"属于别的东西"的 token → 防误报词表（`tracking code`/`zip code`/`error code`/`promo code`/`payment code` 等）→ 邻域打分兜底。每条命中带 `confidence` 置信度。单测见 `test/extract.test.js`。
+提取策略（v1.5.0 重写）：关键词锚定高精度正则（主题优先；中/英/日/韩/西/葡/俄/德/法/意/荷/土 12+ 语种）→ **形态闸**（`looksLikeCode`：必须含至少一个数字，纯字母单词一律出局）→ claimer 圈走 URL/IP/日期/金额/电话等"属于别的东西"的 token → 防误报词表（`tracking code`/`zip code`/`error code`/`promo code`/`payment code` 等，且能穿过关键词看到前置修饰词）→ 邻域打分兜底。额外支持**分段码**（`123 456` / `1234-5678`）与 Google 式「码在前、夹少量英文单词、关键词在后」的模板。每条命中带 `confidence` 置信度。回归集见 `test/extract.test.js` 与 `test/intl-templates.test.js`（18 个平台真实模板）。
 
 **可选增强（v1.3）**：`autoPaste: true` 复制后自动向焦点窗口粘贴；`otp2clip hotkey install` 装全局热键 Ctrl+Alt+V 随时重贴最近码；`otp2clip tray` 托盘气泡提醒；`otp2clip ingest` 手机短信桥接——任意能发 HTTP 的短信转发器 POST 到 `127.0.0.1:8787`（`curl -X POST http://127.0.0.1:8787 -d '{"text":"【短信】您的验证码是 654321…"}'`）即与邮件验证码同管线处理。
 
@@ -171,7 +171,18 @@ OTP2CLIP_SECRET=你的QQ邮箱授权码
 - 凭证只存本地 `config.json` / `.env`（已 gitignore），建议 `chmod 600`
 - 邮件正文仅在内存中解析，只落盘日志中的码值（可用 `logFile` 关掉）
 - 默认只读：不标记已读、不删信、不发信、不转发
+- **控制面板三道闸（v1.5.0）**：`Host` 必须是回环地址（挡 DNS rebinding）、写请求的 `Origin` 必须是面板自身（挡跨站写操作）、写请求必须是 `application/json`（挡浏览器"简单请求"绕过预检）。此前这三项只有注释、没有实现——任意网页都能用 `text/plain` 改写你的剪贴板或往配置里塞账号
+- **短信桥接（8787）**：拒绝带非本机 `Origin` 的 POST；仍建议配置 `ingestToken`，否则本机任意进程可灌入"验证码"
 - 详见 [docs/SECURITY.md](docs/SECURITY.md)
+
+## v1.5.0 变更
+
+- **修掉"把单词当验证码"**：`Your Discord verification code is: 482913` 曾被取成 `Discord` 并标 98% 置信度，`Your one-time password is: 12345678` 被取成 `Your`。现在内置模式统一过形态闸（必须含数字）
+- **补齐漏检句式**：Apple 的 `Code is: 482913`（裸 code）、`482913 是您的登录验证码`（主题式）、`123 456` / `1234-5678`（分段码）、`G-482913 is your Google verification code`（码前置模板）、德语 `lautet` / 法语 `est` 连接词
+- **控制面板来源校验**：Host / Origin / Content-Type 三道闸，附回归测试
+- **守护脚本自寻址 node**：不再把 `versions\<ver>\node.exe` 写死，WorkBuddy/Node 升级不会再让开机自启失效；连续快速失败 10 次后改为 60 秒退避
+- **doctor 探测超时 6s → 15s**：国内网络首次 TLS 握手常超 6 秒，旧值会误报"IMAP 不可达"
+- **2 小时会话上限的断开降为 INFO**：QQ 等服务端到点必断，之前刷 WARN 容易误判故障
 
 ## 贡献
 

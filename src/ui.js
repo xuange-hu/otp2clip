@@ -24,7 +24,7 @@ import * as logger from './log.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_DIR = path.join(__dirname, '..', 'ui');
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -146,6 +146,57 @@ function writeConfigFile(obj) {
 /** SSE 客户端集合 */
 const sseClients = new Set();
 let lastHistoryTs = '';
+
+/* ── 本机来源校验（v1.5.0）─────────────────────────────────────────
+ * 之前这里只有一句注释声称"简单 CSRF 防护"，实际一行校验都没有：
+ *   POST /api/copy   + Content-Type: text/plain  → 任意网页可改写你的剪贴板
+ *   POST /api/account + 同样手法 → 可往 config.json 塞一个攻击者邮箱
+ * 现在落实三道闸：
+ *   ① Host 必须是回环名（挡 DNS rebinding）
+ *   ② 非 GET 请求的 Origin 必须是本面板自己（挡跨站写操作）
+ *   ③ 非 GET 请求必须是 application/json（挡浏览器"简单请求"，不触发预检就没法冒充）
+ */
+const ALLOWED_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+function splitHostHeader(raw) {
+  let hostname = raw;
+  let portPart = '';
+  if (raw.startsWith('[')) {
+    const end = raw.indexOf(']');
+    hostname = raw.slice(0, end + 1);
+    portPart = raw.slice(end + 1).replace(/^:/, '');
+  } else {
+    const i = raw.lastIndexOf(':');
+    if (i > -1) { hostname = raw.slice(0, i); portPart = raw.slice(i + 1); }
+  }
+  return { hostname, portPart };
+}
+
+function hostAllowed(req, port) {
+  const raw = req.headers.host;
+  if (!raw) return true; // HTTP/1.0 不带 Host
+  const { hostname, portPart } = splitHostHeader(raw);
+  if (!ALLOWED_HOSTS.has(hostname.toLowerCase())) return false;
+  if (portPart && Number(portPart) !== port) return false;
+  return true;
+}
+
+function originAllowed(req, port) {
+  const origin = req.headers.origin;
+  if (!origin) return true; // 同源导航 / 非浏览器客户端不带 Origin
+  try {
+    const u = new URL(origin);
+    const p = Number(u.port || (u.protocol === 'https:' ? 443 : 80));
+    return ALLOWED_HOSTS.has(u.hostname.toLowerCase()) && p === port;
+  } catch {
+    return false;
+  }
+}
+
+function isJsonContentType(req) {
+  const ct = String(req.headers['content-type'] || '').toLowerCase();
+  return ct.startsWith('application/json');
+}
 
 function broadcast(event) {
   const payload = `data: ${JSON.stringify(event)}\n\n`;
@@ -332,9 +383,23 @@ function serveStatic(req, res, url) {
  */
 export function startUiServer({ port = 8765, host = '127.0.0.1', maxTries = 20 } = {}) {
   watchHistory();
+  let boundPort = 0;
   const server = http.createServer((req, res) => {
-    const url = new URL(req.url, `http://${host}:${port}`);
-    // 本机专用 + 简单 CSRF 防护：写操作要求同源头或本机 UA
+    const url = new URL(req.url, `http://${host}:${boundPort || port}`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    // 本机专用：Host / Origin / Content-Type 三道闸（见上方注释）
+    if (!hostAllowed(req, boundPort || port)) {
+      return json(res, 403, { error: 'host not allowed' });
+    }
+    const isWrite = req.method !== 'GET' && req.method !== 'HEAD';
+    if (isWrite) {
+      if (!originAllowed(req, boundPort || port)) {
+        return json(res, 403, { error: 'origin not allowed' });
+      }
+      if (!isJsonContentType(req)) {
+        return json(res, 415, { error: 'content-type must be application/json' });
+      }
+    }
     if (url.pathname.startsWith('/api/')) {
       handleApi(req, res, url).catch((e) => {
         try { json(res, 500, { error: e.message }); } catch { /* ignore */ }
@@ -360,6 +425,7 @@ export function startUiServer({ port = 8765, host = '127.0.0.1', maxTries = 20 }
       });
       server.listen(cur, host, () => {
         const realPort = server.address()?.port ?? cur;
+        boundPort = realPort;
         const url = `http://${host}:${realPort}`;
         logger.info(`控制面板已启动: ${url}${tries ? `（默认端口被占用，已顺延）` : ''}`);
         resolve({ server, port: realPort, url });

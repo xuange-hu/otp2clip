@@ -50,23 +50,102 @@ function resolveNodeCandidates() {
   return list.filter((p) => { try { return fs.statSync(p).isFile(); } catch { return false; } });
 }
 
-/** VBS 里用一串候选路径 + 存在性检查，避免写死单一版本 */
-function vbsNodePicker(candidates) {
-  const arr = candidates.length ? candidates : [process.execPath];
-  const quoted = arr.map((p) => `"${p.replace(/"/g, '""')}"`).join(', ');
+/**
+ * Windows 守护 VBS 源码（自寻址版，v1.5.0）。
+ *
+ * 旧版本把 `versions\<ver>\node.exe` 写死进脚本，Node 一升级路径就消失
+ * （真实事故：22.22.2-6 被清理后，ui-hidden.vbs 再也没能启动过面板）。
+ * 现在脚本运行时自己找 node：系统安装 → 托管运行时的 current 指针 →
+ * 任意版本目录 → PATH。项目根目录也由 ScriptFullName 推导，不写死用户名。
+ *
+ * 注释保持纯 ASCII：VBS 按 ANSI 读取，非 ASCII 注释会乱码。
+ */
+function vbsDaemonSource() {
   return [
-    `' pick the first existing node.exe (survives Node upgrades)`,
-    `cands = Array(${quoted})`,
-    `nodeExe = ""`,
-    `For Each c In cands`,
-    `  If nodeExe = "" Then`,
-    `    If CreateObject("Scripting.FileSystemObject").FileExists(c) Then nodeExe = c`,
-    `  End If`,
-    `Next`,
-    `If nodeExe = "" Then`,
-    `  MsgBox "otp2clip: no node.exe found. Reinstall Node or run otp2clip install-service again.", 48, "otp2clip"`,
-    `  WScript.Quit 1`,
-    `End If`,
+    "' otp2clip hidden daemon (auto-restart, self-locating node)",
+    "' v1.5.0: Node discovery is version-independent on purpose.",
+    "' Writing versions\\<ver>\\node.exe into this file used to break the daemon the",
+    "' moment Node was upgraded (the old path simply disappears). Instead we probe",
+    "' the system install, the managed runtime's \"current\" pointer, then PATH.",
+    'Option Explicit',
+    'Dim fso, sh, nodeExe, scriptPath, rootDir, versDir, ptr, cur, p, folder',
+    'Dim f, e, out, lines, oneLine, t0, failCount',
+    '',
+    'Set fso = CreateObject("Scripting.FileSystemObject")',
+    'Set sh = CreateObject("WScript.Shell")',
+    '',
+    "' this file lives in <project>\\scripts\\, entry point is <project>\\bin\\otp2clip.js",
+    'rootDir = fso.GetParentFolderName(fso.GetParentFolderName(WScript.ScriptFullName))',
+    'scriptPath = rootDir & "\\bin\\otp2clip.js"',
+    '',
+    'nodeExe = ""',
+    "' 1) machine-wide Node.js install",
+    'p = sh.ExpandEnvironmentStrings("%ProgramFiles%") & "\\nodejs\\node.exe"',
+    'If fso.FileExists(p) Then nodeExe = p',
+    'If nodeExe = "" Then',
+    '  p = sh.ExpandEnvironmentStrings("%LOCALAPPDATA%") & "\\Programs\\nodejs\\node.exe"',
+    '  If fso.FileExists(p) Then nodeExe = p',
+    'End If',
+    "' 2) managed runtimes: follow versions\\current, then scan any version folder",
+    'If nodeExe = "" Then',
+    '  versDir = sh.ExpandEnvironmentStrings("%USERPROFILE%") & "\\.workbuddy\\binaries\\node\\versions"',
+    '  ptr = versDir & "\\current"',
+    '  If fso.FileExists(ptr) Then',
+    '    Set f = fso.OpenTextFile(ptr, 1)',
+    '    cur = Trim(f.ReadAll)',
+    '    f.Close',
+    '    If fso.FileExists(versDir & "\\" & cur & "\\node.exe") Then nodeExe = versDir & "\\" & cur & "\\node.exe"',
+    '  End If',
+    '  If nodeExe = "" And fso.FolderExists(versDir) Then',
+    '    For Each folder In fso.GetFolder(versDir).SubFolders',
+    '      If nodeExe = "" Then',
+    '        If fso.FileExists(folder.Path & "\\node.exe") Then nodeExe = folder.Path & "\\node.exe"',
+    '      End If',
+    '    Next',
+    '  End If',
+    'End If',
+    "' 3) whatever node.exe is on PATH",
+    'If nodeExe = "" Then',
+    '  On Error Resume Next',
+    '  Set e = sh.Exec("cmd /c where node")',
+    '  out = e.StdOut.ReadAll',
+    '  On Error GoTo 0',
+    '  For Each oneLine In Split(out, vbCrLf)',
+    '    oneLine = Trim(oneLine)',
+    '    If nodeExe = "" Then',
+    '      If oneLine <> "" Then',
+    '        If fso.FileExists(oneLine) Then nodeExe = oneLine',
+    '      End If',
+    '    End If',
+    '  Next',
+    'End If',
+    '',
+    'If nodeExe = "" Then',
+    '  MsgBox "otp2clip: no node.exe found." & vbCrLf & vbCrLf & _',
+    '    "Install Node.js 18+ from https://nodejs.org, then run:" & vbCrLf & _',
+    '    "    node bin\\otp2clip.js install-service", 48, "otp2clip"',
+    '  WScript.Quit 1',
+    'End If',
+    '',
+    "' restart loop: 5s normally; after 10 consecutive fast failures back off to 60s",
+    "' so a broken config cannot spin the CPU and flood the log every 5 seconds.",
+    'failCount = 0',
+    'Do',
+    '  t0 = Timer',
+    '  sh.Run """" & nodeExe & """ """ & scriptPath & """ run", 0, True',
+    '  If Timer - t0 < 5 Then',
+    '    failCount = failCount + 1',
+    '  Else',
+    '    failCount = 0',
+    '  End If',
+    '  If failCount >= 10 Then',
+    '    WScript.Sleep 60000',
+    '    failCount = 0',
+    '  Else',
+    '    WScript.Sleep 5000',
+    '  End If',
+    'Loop',
+    '',
   ].join('\r\n');
 }
 
@@ -77,16 +156,9 @@ function win() {
   const batPath = path.join(startup, 'otp2clip-startup.bat');
 
   fs.mkdirSync(path.join(PROJECT_ROOT, 'scripts'), { recursive: true });
-  // 直接由 WScript.Shell.Run 启动 node（不经 cmd，避免 cmd /c 引号剥离问题）；
-  // 注释用纯 ASCII，VBS 按 ANSI 读取，非 ASCII 注释会乱码。
-  const candidates = resolveNodeCandidates();
-  fs.writeFileSync(vbsPath,
-    `' otp2clip hidden daemon (auto-restart on crash)\r\n` +
-    `Set sh = CreateObject("WScript.Shell")\r\n` +
-    vbsNodePicker(candidates) + '\r\n' +
-    `script = "${BIN.replace(/"/g, '""')}"\r\n` +
-    `Do\r\n  sh.Run """" & nodeExe & """" & " """ & script & """ run", 0, True\r\n  WScript.Sleep 5000\r\nLoop\r\n`,
-    'utf8');
+  // 直接由 WScript.Shell.Run 启动 node（不经 cmd，避免 cmd /c 引号剥离问题）。
+  // 路径全部在 VBS 内部自寻址，这里不嵌入用户名/版本号。
+  fs.writeFileSync(vbsPath, vbsDaemonSource(), 'utf8');
   fs.mkdirSync(startup, { recursive: true });
   fs.writeFileSync(batPath,
     `@echo off\r\nwscript.exe "${vbsPath}"\r\n`, 'utf8');
@@ -180,6 +252,8 @@ export function healDaemonVbs() {
   if (!fs.existsSync(vbsPath)) return false;
 
   const content = fs.readFileSync(vbsPath, 'utf8');
+  // v1.5.0 起的守护脚本运行时自寻址 node 路径，不再需要外部重写
+  if (content.includes('self-locating node')) return false;
   // 提取 cands = Array("a", "b") 里的所有候选
   const m = content.match(/cands\s*=\s*Array\(([^)]*)\)/);
   const listed = m
