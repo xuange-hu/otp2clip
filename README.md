@@ -181,6 +181,7 @@ OTP2CLIP_SECRET=你的QQ邮箱授权码
 - **剪贴板探测改为看会话**：`clipboardAvailable()` 之前只查二进制在不在，于是装着 xclip 却没有图形会话的机器被判成"可用"。现在 Linux 还要 `DISPLAY` 或 `WAYLAND_DISPLAY`，Windows 只看 `clip.exe`（不再把 `powershell.exe` 当成剪贴板后端）
 - **CI 真红修掉**：`test/ui-security.test.js` 与 `test/ui.test.js` 原来断言复制必须成功，在 macOS / Linux runner 上必红。改为断言真实契约（`ok` 与 `via` 一致、失败必有 `reason`），并新增 `test/clipboard.test.js` 钉住"空内容不写"和三者自洽
 - 单次写入超时 5s → 2s：面板是前台交互，不值得为一个挂死的 X 连接等五秒
+- **Node 18/20 上 `npm test` 跑不起来**：`node --test "test/**/*.test.js"` 只有 Node 22+ 会展开 glob，旧版本把它当成一个不存在的路径，CI 直接 `Could not find`。改成 `scripts/test.mjs` 自己列文件再传给测试运行器，18/20/22 × 三平台全绿
 
 ## v1.5.0 变更
 

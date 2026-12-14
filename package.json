@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node bin/otp2clip.js run",
-    "test": "node --test \"test/**/*.test.js\"",
+    "test": "node scripts/test.mjs",
     "e2e": "node scripts/e2e-live.mjs"
   },
   "keywords": [
