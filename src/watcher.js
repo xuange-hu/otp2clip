@@ -155,7 +155,7 @@ async function session(acc, cfg, state, hooks = {}) {
     }
     try {
       fs.mkdirSync(path.dirname(LAST_CODE_FILE), { recursive: true });
-      // v1.5.1：落盘前加密（DPAPI）。这文件原本是明文，同用户任何进程都能读。
+      // v1.5.4：落盘前加密（DPAPI）。这文件原本是明文，同用户任何进程都能读。
       // 拿不到加密后端时退化为明文，但不额外制造新的明文暴露面。
       const blob = encryptText(`${hit.code}`);
       fs.writeFileSync(LAST_CODE_FILE, blob ? `enc:${blob}\n` : `${hit.code}\n`, 'utf8');
@@ -179,7 +179,7 @@ async function session(acc, cfg, state, hooks = {}) {
     client.on('exists', () => { drain().catch(() => {}); }); // IDLE 推送 → 立刻抓
 
     if (supportsIdle) {
-      // v1.5.1：兜底周期扫描。imapflow 的 IDLE 在 maxIdleTime 到期后是「库内部重启 IDLE」，
+      // v1.5.4：兜底周期扫描。imapflow 的 IDLE 在 maxIdleTime 到期后是「库内部重启 IDLE」，
       // 不会把控制权交回这里；一旦服务器不推 EXISTS（实测 QQ 对同账号另一连接的 APPEND 就不推），
       // 主循环就再也走不到 drain，邮件会一直压在 INBOX 里。这里独立定时补扫，把"推送"当加速而非唯一途径。
       const safetyMs = (Number(cfg.pollFallbackSeconds) || 60) * 1000;

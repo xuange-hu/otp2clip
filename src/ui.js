@@ -369,7 +369,7 @@ async function handleApi(req, res, url) {
       const preset = PROVIDERS[provider] || PROVIDERS.custom;
       const current = readRawConfig();
       const accounts = Array.isArray(current.accounts) ? [...current.accounts] : [];
-      // v1.5.1：向导默认把凭证存进密钥库，config.json 只留 sec: 引用。
+      // v1.5.4：向导默认把凭证存进密钥库，config.json 只留 sec: 引用。
       // 旧代码即使前端传 useSecretStore 也只写了个 `sec:名字` 却没有真正入库，
       // 结果下次登录必然失败——这比发明文更坑，所以这里改成"写引用前先入库"。
       let storedSecret = secret;

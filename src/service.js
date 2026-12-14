@@ -63,7 +63,7 @@ function resolveNodeCandidates() {
 function vbsDaemonSource() {
   return [
     "' otp2clip hidden daemon (auto-restart, self-locating node)",
-    "' v1.5.1: Node discovery is version-independent on purpose.",
+    "' v1.5.4: Node discovery is version-independent on purpose.",
     "' Writing versions\\<ver>\\node.exe into this file used to break the daemon the",
     "' moment Node was upgraded (the old path simply disappears). Instead we probe",
     "' the system install, the managed runtime's \"current\" pointer, then PATH.",

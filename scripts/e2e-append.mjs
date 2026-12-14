@@ -72,7 +72,7 @@ const clipOk = Boolean(got && got.includes(code));
 // 剪贴板比留档先落（先写剪贴板，再写 last-code / history），等一拍再读文件与 CLI
 await new Promise((r) => setTimeout(r, 6000));
 
-// 检查留档是否加密（留档里 code/subject 落盘都是 enc:dpapi:...，明文只可能是 v1.5.1 之前的历史行）
+// 检查留档是否加密（留档里 code/subject 落盘都是 enc:dpapi:...，明文只可能是 v1.5.4 之前的历史行）
 const dir = path.join(os.homedir(), '.otp2clip');
 const lastFile = path.join(dir, 'last-code.txt');
 const lastRaw = fs.existsSync(lastFile) ? fs.readFileSync(lastFile, 'utf8').trim() : '';

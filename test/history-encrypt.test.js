@@ -1,5 +1,5 @@
 /**
- * 留档加密/解密/清理的回归测试（v1.5.1）。
+ * 留档加密/解密/清理的回归测试（v1.5.4）。
  * 用 OTP2CLIP_HISTORY_FILE 指向临时文件，绝不动真实 ~/.otp2clip/history.jsonl。
  */
 import test from 'node:test';

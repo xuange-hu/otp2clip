@@ -1,5 +1,5 @@
 /**
- * IMAP 的 TLS 选项（v1.5.1）。
+ * IMAP 的 TLS 选项（v1.5.4）。
  *
  * 背景：此前 `tls: { rejectUnauthorized: true }` 硬编码在 4 处，遇到校园网 / 企业邮箱
  * 的中间人或自签证书时只会抛一句 `self-signed certificate`，用户没有开关可用。

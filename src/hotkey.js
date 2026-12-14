@@ -37,7 +37,7 @@ $node = '__NODE__'
 $cli = '__CLI__'
 function Paste-LastCode {
   try {
-    # v1.5.1：留档是加密的（enc:dpapi:...），必须让 CLI 解密后再取，
+    # v1.5.4：留档是加密的（enc:dpapi:...），必须让 CLI 解密后再取，
     # 绝不能直接读 history.jsonl 末行——那会把密文粘到输入框里。
     $code = $null
     if ((Test-Path $node) -and (Test-Path $cli)) {

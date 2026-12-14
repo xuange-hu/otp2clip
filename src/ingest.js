@@ -6,7 +6,7 @@
  * 「短信转发器」类 App、自写脚本）POST 到 127.0.0.1:8787，
  * 短信文本就进入与邮件验证码完全相同的提取→剪贴板→留档管线。
  *
- * 安全边界（v1.5.1 收紧）：
+ * 安全边界（v1.5.4 收紧）：
  * - 只绑定 127.0.0.1，且校验 Host 头（挡 DNS rebinding）
  * - 拒绝任何带外站 Origin 的请求（浏览器跨站必带 Origin）
  * - 配置了 token 就必须带 token；**没配 token 时要求 Content-Type: application/json**

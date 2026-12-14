@@ -44,7 +44,7 @@ process.on('unhandledRejection', (reason) => {
 });
 
 /**
- * 未捕获异常的处置（v1.5.1 收紧）：
+ * 未捕获异常的处置（v1.5.4 收紧）：
  * 旧策略是"记日志、永远继续跑"。问题在于真出了内存/句柄级故障时，进程会带着损坏的
  * 状态继续监听——它不再报错，但也不再生效，用户以为工具在跑，实际验证码全丢。
  * 现在的规则：60 秒窗口内累计 3 次，或命中致命错误类型 → 记日志后 exit(1)，
@@ -603,7 +603,7 @@ async function cmdRun() {
   console.log('按 Ctrl+C 停止');
 
   // 优雅停止：`otp2clip stop` 写一个哨兵文件，这里每秒查一次。
-  // 以退出码 0 结束，拉起脚本（v1.5.1 起识别退出码）就不会再重启它。
+  // 以退出码 0 结束，拉起脚本（v1.5.4 起识别退出码）就不会再重启它。
   const stopWatch = setInterval(() => {
     if (consumeStopRequest()) {
       clearInterval(stopWatch);

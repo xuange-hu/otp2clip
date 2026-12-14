@@ -61,7 +61,7 @@ export function parseAccountsCsv(text) {
 /**
  * 把解析出的账号合并进 config.json，返回 {file, added, updated, encrypted}
  *
- * v1.5.1：默认把凭证写进密钥库（DPAPI / Keychain），config.json 只留 `sec:<name>`。
+ * v1.5.4：默认把凭证写进密钥库（DPAPI / Keychain），config.json 只留 `sec:<name>`。
  * 之前默认发明文，等于把"README 推荐的加密引用"永远留在纸面上。
  * 需要明文时显式传 { encrypt: false }（供 `--plaintext` 使用）。
  */
