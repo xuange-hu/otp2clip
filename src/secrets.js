@@ -60,9 +60,11 @@ function keychainSet(name, value) {
   // 这是首次写入的常态），以及 CI 里登录钥匙串没解锁。删除只是清理旧值，
   // 有 -U 时 add 自己就会覆盖，所以删失败必须忽略——真正该报错的是 add。
   try {
-    execFileSync('security', ['delete-generic-password', '-s', SERVICE, '-a', name], { stdio: 'ignore' });
+    execFileSync('security', ['delete-generic-password', '-s', SERVICE, '-a', name], { stdio: 'ignore', timeout: 5000 });
   } catch { /* 条目不存在或钥匙串未解锁：交给 add 决定成败 */ }
-  execFileSync('security', ['add-generic-password', '-s', SERVICE, '-a', name, '-w', value, '-U'], { stdio: 'ignore' });
+  // 超时是必须的：钥匙串被锁或弹不出对话框时，security 会一直等，进程跟着挂死
+  // （CI 上表现为 job 永远 in_progress）。
+  execFileSync('security', ['add-generic-password', '-s', SERVICE, '-a', name, '-w', value, '-U'], { stdio: 'ignore', timeout: 5000 });
 }
 
 /**
@@ -74,8 +76,8 @@ export function keychainWritable() {
   if (process.platform !== 'darwin') return false;
   const probe = `otp2clip-probe-${process.pid}`;
   try {
-    execFileSync('security', ['add-generic-password', '-s', SERVICE, '-a', probe, '-w', 'x', '-U'], { stdio: 'ignore' });
-    try { execFileSync('security', ['delete-generic-password', '-s', SERVICE, '-a', probe], { stdio: 'ignore' }); } catch { /* ignore */ }
+    execFileSync('security', ['add-generic-password', '-s', SERVICE, '-a', probe, '-w', 'x', '-U'], { stdio: 'ignore', timeout: 5000 });
+    try { execFileSync('security', ['delete-generic-password', '-s', SERVICE, '-a', probe], { stdio: 'ignore', timeout: 5000 }); } catch { /* ignore */ }
     return true;
   } catch {
     return false;

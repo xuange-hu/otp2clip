@@ -175,6 +175,10 @@ OTP2CLIP_SECRET=你的QQ邮箱授权码
 - **短信桥接（8787）**：拒绝带非本机 `Origin` 的 POST；仍建议配置 `ingestToken`，否则本机任意进程可灌入"验证码"
 - 详见 [docs/SECURITY.md](docs/SECURITY.md)
 
+## v1.5.3 变更
+
+- **macOS 上 `security` 调用没有超时**：钥匙串被锁或弹不出对话框时 `security` 会一直等，`execFileSync` 跟着挂死，CI 上表现为 job 永远 `in_progress`。四处调用全部加 5 秒超时——超时后按"钥匙串不可写"处理，降级到 0600 文件并 WARN
+
 ## v1.5.2 变更
 
 - **复制失败不再只有一句"写入失败"**：`/api/copy` 现在返回 `reason`（`no-backend` / `write-failed`）和一句人能看懂的 `error`。装了 xclip 但 `DISPLAY` 指向死掉的 X server 时，xclip 会一直等到超时——这是无头服务器和 SSH 转发场景最常见的失败，之前面板只会干巴巴说"剪贴板写入失败"
