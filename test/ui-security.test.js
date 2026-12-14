@@ -72,7 +72,11 @@ test('面板安全：本机来源 + JSON 的正常写操作仍然可用', async 
       headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${port}` },
     });
     assert.equal(r.status, 200);
-    assert.equal(JSON.parse(r.body).ok, true);
+    const payload = JSON.parse(r.body);
+    // 这条用例守的是闸门（本机 Origin + JSON 被放行），不是剪贴板后端：
+    // 无头 CI 上写不进去时 ok 必须是 false 而不是假装成功，且 via/ok 不能自相矛盾。
+    assert.equal(payload.ok, Boolean(payload.via), 'ok 必须与 via 一致');
+    if (!payload.ok) assert.ok(payload.reason, '失败要给出原因');
   } finally {
     server.close();
   }

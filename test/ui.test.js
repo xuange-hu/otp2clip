@@ -5,7 +5,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { startUiServer } from '../src/ui.js';
-import { clipboardAvailable } from '../src/clipboard.js';
 
 function get(port, p) {
   return new Promise((resolve, reject) => {
@@ -55,10 +54,11 @@ test('ui server: status + providers + extract + copy', async () => {
 
     const cp = await req(port, '/api/copy', 'POST', { code: '882154' });
     assert.equal(cp.status, 200);
-    // CI 的 ubuntu / macOS runner 未必装了 xclip / wl-copy，
-    // 此时接口应正常返回 ok:false，而不是把测试拖红。
-    if (clipboardAvailable()) assert.equal(cp.json().ok, true);
-    else assert.equal(cp.json().ok, false);
+    // CI 的 ubuntu / macOS runner 未必装了 xclip / wl-copy，也可能 DISPLAY 指向死掉的
+    // X server；接口要如实返回结果，而不是把测试拖红或谎报成功。
+    const cpj = cp.json();
+    assert.equal(cpj.ok, Boolean(cpj.via));
+    if (!cpj.ok) assert.ok(cpj.reason);
 
     const nf = await get(port, '/api/nope');
     assert.equal(nf.status, 404);

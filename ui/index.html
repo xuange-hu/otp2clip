@@ -518,7 +518,7 @@ function renderHistory(items) {
       const code = e.target.closest('.item').dataset.code;
       const r = await api('/api/copy', { method: 'POST', body: { code } });
       if (r.ok) toast(`已复制 ${code}`);
-      else toast('剪贴板写入失败', 'err');
+      else toast(r.error || '剪贴板写入失败', 'err');
     };
   });
 }
@@ -597,7 +597,7 @@ $('#copyLatest').onclick = async () => {
   if (!code || code.startsWith('等待')) return toast('还没有可复制的验证码', 'err');
   const r = await api('/api/copy', { method: 'POST', body: { code } });
   if (r.ok) toast(`已复制 ${code}`);
-  else toast('剪贴板写入失败', 'err');
+  else toast(r.error || '剪贴板写入失败', 'err');
 };
 
 $('#refreshHistory').onclick = () => loadHistory($('#historyFilter').value.trim());
@@ -663,8 +663,9 @@ $('#saveSettings').onclick = async () => {
 $('#copyConfigPath').onclick = async () => {
   const s = await api('/api/status');
   const p = s.configFile || s.historyFile;
-  await api('/api/copy', { method: 'POST', body: { code: p } });
-  toast('路径已复制');
+  const r = await api('/api/copy', { method: 'POST', body: { code: p } });
+  if (r.ok) toast('路径已复制');
+  else toast(r.error || '复制失败', 'err');
 };
 
 /* ── SSE 实时 ── */

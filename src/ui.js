@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extractCode, stripHtml } from './extract.js';
-import { copyToClipboard, clipboardAvailable } from './clipboard.js';
+import { copyDetailed, clipboardAvailable } from './clipboard.js';
 import { PROVIDERS, guessProvider } from './providers.js';
 import { loadConfig, HOME_DIR, findConfigFile } from './config.js';
 import { readHistory, HISTORY_FILE } from './history.js';
@@ -24,7 +24,7 @@ import * as logger from './log.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_DIR = path.join(__dirname, '..', 'ui');
-const VERSION = '1.5.0';
+const VERSION = '1.5.1';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -301,8 +301,15 @@ async function handleApi(req, res, url) {
       const body = await readBody(req);
       const code = String(body.code || '').trim();
       if (!code) return json(res, 400, { ok: false, error: 'code 为空' });
-      const via = copyToClipboard(code);
-      return json(res, 200, { ok: !!via, via });
+      const r = copyDetailed(code);
+      return json(res, 200, {
+        ok: r.ok,
+        via: r.via,
+        reason: r.reason,
+        error: r.ok ? undefined
+          : r.reason === 'no-backend' ? '系统里没有可用的剪贴板工具（Windows 需 clip.exe，macOS 需 pbcopy，Linux 需 wl-copy/xclip/xsel）'
+            : '剪贴板工具存在但写入失败，通常是图形会话已断开（检查 DISPLAY / WAYLAND_DISPLAY）',
+      });
     } catch (e) {
       return json(res, 500, { ok: false, error: e.message });
     }

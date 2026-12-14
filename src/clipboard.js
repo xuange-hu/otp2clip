@@ -9,7 +9,7 @@ import path from 'node:path';
 
 function run(cmd, args, input) {
   try {
-    const r = spawnSync(cmd, args, { input, encoding: 'utf8', timeout: 5000, windowsHide: true });
+    const r = spawnSync(cmd, args, { input, encoding: 'utf8', timeout: 2000, windowsHide: true });
     return !r.error && r.status === 0;
   } catch {
     return false;
@@ -44,30 +44,48 @@ function copyLinux(text) {
  * @returns {string|null} 成功时返回使用的工具名，失败返回 null
  */
 export function copyToClipboard(text) {
+  return copyDetailed(text).via;
+}
+
+/**
+ * 带原因的写入，供 HTTP 面板和 CLI 分辨"没装工具"与"装了但写不进去"。
+ * 后者在服务器上很常见（X11 的 DISPLAY 指向一个已经死掉的 X server，
+ * xclip 会一直等到超时），一句"复制失败"帮不上任何忙。
+ * @returns {{ok: boolean, via: string|null, reason: string|null}}
+ */
+export function copyDetailed(text) {
   const value = String(text ?? '');
-  if (!value) return null;
-  if (process.platform === 'win32') return copyWin(value);
-  if (process.platform === 'darwin') return run('pbcopy', [], value) ? 'pbcopy' : null;
-  return copyLinux(value);
+  if (!value) return { ok: false, via: null, reason: 'empty' };
+  let via = null;
+  if (process.platform === 'win32') via = copyWin(value);
+  else if (process.platform === 'darwin') via = run('pbcopy', [], value) ? 'pbcopy' : null;
+  else via = copyLinux(value);
+  if (via) return { ok: true, via, reason: null };
+  return { ok: false, via: null, reason: probe() ? 'write-failed' : 'no-backend' };
 }
 
 /** 当前平台是否具备剪贴板能力（doctor 用） */
 export function clipboardAvailable() {
-  return copyToClipboard('') !== null || probe();
+  return probe();
 }
 
+/**
+ * 找可执行文件比"跑一次它"更准：`xclip --version` 在没有 X 显示时同样会失败，
+ * 于是装了 xclip 的机器被判成没有剪贴板。which/where 只回答"在不在"。
+ */
+function exists(cmd) {
+  const finder = process.platform === 'win32' ? 'where.exe' : 'which';
+  return run(finder, [cmd]);
+}
+
+/**
+ * 装了工具不等于能用：服务器的 xclip 二进制在，但没有 DISPLAY，
+ * 写剪贴板一定失败。面板的"剪贴板可用"状态要回答的是"现在能不能写"。
+ */
 function probe() {
-  const candidates = process.platform === 'win32' ? ['clip.exe', 'powershell.exe']
-    : process.platform === 'darwin' ? ['pbcopy']
-      : ['wl-copy', 'xclip', 'xsel'];
-  for (const c of candidates) {
-    // clip.exe 不认 --version（且传空输入会清空剪贴板），改用 where 探测存在性
-    const args = c === 'clip.exe' ? []
-      : c === 'powershell.exe' ? ['-NoProfile', '-Command', 'exit']
-        : ['--version'];
-    const cmd = c === 'clip.exe' ? 'where.exe' : c;
-    const finalArgs = c === 'clip.exe' ? ['clip.exe'] : args;
-    if (run(cmd, finalArgs, c === 'clip.exe' ? undefined : '')) return true;
-  }
+  if (process.platform === 'win32') return exists('clip.exe');
+  if (process.platform === 'darwin') return exists('pbcopy');
+  if (process.env.WAYLAND_DISPLAY && exists('wl-copy')) return true;
+  if (process.env.DISPLAY && (exists('xclip') || exists('xsel'))) return true;
   return false;
 }
