@@ -26,7 +26,7 @@ import { sendPaste } from '../src/autopaste.js';
 import { appendHistory } from '../src/history.js';
 import { startUiServer } from '../src/ui.js';
 import * as logger from '../src/log.js';
-const VERSION = '1.5.1';
+const VERSION = '1.5.2';
 
 /**
  * 守护进程兜底：常驻监听进程绝不能因为某个漏网的 Promise 拒绝而整体退出。

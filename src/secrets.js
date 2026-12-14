@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import * as logger from './log.js';
 
 export const SECRETS_FILE = path.join(os.homedir(), '.otp2clip', 'secrets.json');
 const SERVICE = 'otp2clip';
@@ -55,8 +56,30 @@ function dpapiUnprotect(blob) {
 
 /** macOS Keychain */
 function keychainSet(name, value) {
-  execFileSync('security', ['delete-generic-password', '-s', SERVICE, '-a', name], { stdio: 'ignore' });
+  // 先删再写老代码在两种场景必挂：条目本来就不存在（`security` 退出码 44，
+  // 这是首次写入的常态），以及 CI 里登录钥匙串没解锁。删除只是清理旧值，
+  // 有 -U 时 add 自己就会覆盖，所以删失败必须忽略——真正该报错的是 add。
+  try {
+    execFileSync('security', ['delete-generic-password', '-s', SERVICE, '-a', name], { stdio: 'ignore' });
+  } catch { /* 条目不存在或钥匙串未解锁：交给 add 决定成败 */ }
   execFileSync('security', ['add-generic-password', '-s', SERVICE, '-a', name, '-w', value, '-U'], { stdio: 'ignore' });
+}
+
+/**
+ * 当前钥匙串能不能写。macOS 的 GitHub runner 没有解锁的登录钥匙串，
+ * `security add-generic-password` 会直接失败——这是环境限制，不是产品缺陷，
+ * doctor 和测试都需要能区分"钥匙串坏了"和"这台机器没有钥匙串"。
+ */
+export function keychainWritable() {
+  if (process.platform !== 'darwin') return false;
+  const probe = `otp2clip-probe-${process.pid}`;
+  try {
+    execFileSync('security', ['add-generic-password', '-s', SERVICE, '-a', probe, '-w', 'x', '-U'], { stdio: 'ignore' });
+    try { execFileSync('security', ['delete-generic-password', '-s', SERVICE, '-a', probe], { stdio: 'ignore' }); } catch { /* ignore */ }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function keychainGet(name) {
@@ -86,8 +109,15 @@ export function setSecret(name, value, opts = {}) {
   if (be === 'dpapi') {
     store[name] = { v: dpapiProtect(payload), be, pinned };
   } else if (be === 'keychain') {
-    keychainSet(`${SERVICE}:${name}`, payload);
-    store[name] = { be, pinned };
+    try {
+      keychainSet(`${SERVICE}:${name}`, payload);
+      store[name] = { be, pinned };
+    } catch (e) {
+      // 钥匙串写不进去（ssh 会话、未解锁的登录钥匙串）不该让整个工具瘫掉：
+      // 退回 0600 文件并把降级说出来，用户至少知道自己的凭证存在哪。
+      logger.warn(`钥匙串不可用（${e.message.split('\n')[0]}），凭证改存 ~/.otp2clip/secrets.json（0600）`);
+      store[name] = { v: b64(payload), be: 'plaintext-file', pinned };
+    }
   } else {
     store[name] = { v: b64(payload), be, pinned }; // 0600 文件兜底
   }

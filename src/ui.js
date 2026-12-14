@@ -24,7 +24,7 @@ import * as logger from './log.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_DIR = path.join(__dirname, '..', 'ui');
-const VERSION = '1.5.1';
+const VERSION = '1.5.2';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',

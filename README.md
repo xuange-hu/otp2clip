@@ -175,12 +175,13 @@ OTP2CLIP_SECRET=你的QQ邮箱授权码
 - **短信桥接（8787）**：拒绝带非本机 `Origin` 的 POST；仍建议配置 `ingestToken`，否则本机任意进程可灌入"验证码"
 - 详见 [docs/SECURITY.md](docs/SECURITY.md)
 
-## v1.5.1 变更
+## v1.5.2 变更
 
 - **复制失败不再只有一句"写入失败"**：`/api/copy` 现在返回 `reason`（`no-backend` / `write-failed`）和一句人能看懂的 `error`。装了 xclip 但 `DISPLAY` 指向死掉的 X server 时，xclip 会一直等到超时——这是无头服务器和 SSH 转发场景最常见的失败，之前面板只会干巴巴说"剪贴板写入失败"
 - **剪贴板探测改为看会话**：`clipboardAvailable()` 之前只查二进制在不在，于是装着 xclip 却没有图形会话的机器被判成"可用"。现在 Linux 还要 `DISPLAY` 或 `WAYLAND_DISPLAY`，Windows 只看 `clip.exe`（不再把 `powershell.exe` 当成剪贴板后端）
 - **CI 真红修掉**：`test/ui-security.test.js` 与 `test/ui.test.js` 原来断言复制必须成功，在 macOS / Linux runner 上必红。改为断言真实契约（`ok` 与 `via` 一致、失败必有 `reason`），并新增 `test/clipboard.test.js` 钉住"空内容不写"和三者自洽
 - 单次写入超时 5s → 2s：面板是前台交互，不值得为一个挂死的 X 连接等五秒
+- **macOS 首次写入凭证必定失败**：`keychainSet` 先 `security delete-generic-password` 再 `add`，条目本来不存在时 delete 退出码 44，被 `execFileSync` 当成致命错误抛出——而这正是"第一次存密码"的常态。现在删除失败一律忽略（`-U` 会让 add 自己覆盖），只有 add 失败才算失败；钥匙串整体不可用（ssh 会话、CI runner 未解锁的登录钥匙串）时退回 0600 文件并打 WARN，不再让工具瘫掉
 - **Node 18/20 上 `npm test` 跑不起来**：`node --test "test/**/*.test.js"` 只有 Node 22+ 会展开 glob，旧版本把它当成一个不存在的路径，CI 直接 `Could not find`。改成 `scripts/test.mjs` 自己列文件再传给测试运行器，18/20/22 × 三平台全绿
 
 ## v1.5.0 变更
