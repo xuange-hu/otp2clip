@@ -6,6 +6,7 @@
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import { extractCode, stripHtml, meetsConfidence } from './extract.js';
+import { imapTlsOptions } from './tls.js';
 import { buildAuth } from './watcher.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -28,7 +29,7 @@ export async function watchForCode(acc, cfg, opts = {}) {
     logger: false,
     socketTimeout: 0,
     proxy: opts.proxy || acc.proxy || cfg.proxy || undefined,
-    tls: { rejectUnauthorized: true },
+    tls: imapTlsOptions(acc, cfg),
   });
 
   await client.connect();

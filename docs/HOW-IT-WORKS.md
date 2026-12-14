@@ -47,6 +47,10 @@ otp2clip 与服务器保持一条长连接，并进入 IMAP 协议的 **IDLE** �
 
 不支持 IDLE 的服务器（如 Mail.ru）自动退化为轮询（默认 60 秒一查），功能不受影响，只是稍慢。
 
+**推送之外还有一道兜底（v1.5.1）**：IDLE 只是"加速器"，不是唯一入口。otp2clip 同时按 `pollFallbackSeconds`（默认 60 秒）
+独立补扫一次，所以即便服务器漏推 `EXISTS`（实测 QQ 对"同账号另一连接 APPEND 进来的信"就不推），信件也不会一直躺在收件箱里没人处理。
+这条兜底也解释了为什么"推送挂掉"不会变成静默失败。
+
 ### 3. 开机补漏
 
 电脑关机 / 睡眠期间到达的验证码不会丢：otp2clip 每次启动（及断线重连后）都会按**时间窗**（默认最近 24 小时，`maxAgeHours` 可调）扫一遍未处理邮件，
@@ -63,9 +67,13 @@ Windows 用 `clip.exe`，macOS 用 `pbcopy`，Linux 用 `wl-copy`/`xclip`。
 ### 5. 常驻与自启
 
 `otp2clip install-service` 把守护进程挂到系统自启：
-- **Windows**：启动文件夹 bat + 隐藏 VBS（无窗口，崩溃 5 秒自动重启）
+- **Windows**：启动文件夹 bat + 隐藏 VBS（无窗口；非 0 退出才 5 秒后重启，快速失败 10 次退化为 60 秒）
 - **macOS**：LaunchAgent（`KeepAlive` 自动拉活）
 - **Linux**：systemd user unit（`Restart=always`）
+
+停止用 `otp2clip stop`：命令写一个哨兵文件（`~/.otp2clip/stop-request`），守护进程每秒检查一次，
+读到就自己退出——拉起脚本看到退出码 0 便不再重启，所以不会出现"杀完又活"。哨兵超时未响应时，
+`stop --force` 才走 `taskkill /T /F` 兜底。
 
 它是"后台进程"，不是"病毒"：任务管理器 / `ps` 里可见，`uninstall-service` 一条命令移除。
 

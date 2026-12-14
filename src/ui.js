@@ -20,11 +20,12 @@ import { copyDetailed, clipboardAvailable } from './clipboard.js';
 import { PROVIDERS, guessProvider } from './providers.js';
 import { loadConfig, HOME_DIR, findConfigFile } from './config.js';
 import { readHistory, HISTORY_FILE } from './history.js';
+import { setSecret } from './secrets.js';
 import * as logger from './log.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_DIR = path.join(__dirname, '..', 'ui');
-const VERSION = '1.5.3';
+const VERSION = '1.5.4';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -67,15 +68,39 @@ function maskAccount(a) {
     auth: a.auth,
     imapHost: a.imap?.host,
     imapPort: a.imap?.port,
-    secretKind: a.secret ? (String(a.secret).startsWith('sec:') ? 'keychain' : 'plaintext') : (a.oauth2 ? 'oauth2' : 'none'),
+    // 用 secretRef 判断，而不是看解密后的值：loadConfig 已经把 sec: 解析成明文，
+    // 只看 a.secret 会把密钥库里的凭证一律误报成 plaintext。
+    secretKind: a.secretRef ? 'keychain' : (a.secret ? 'plaintext' : (a.oauth2 ? 'oauth2' : 'none')),
   };
 }
+
+/** 历史里的加密值在被轮询接口里用占位符代替 */
+function maskEncrypted(v) {
+  return typeof v === 'string' && v.startsWith('enc:') ? '（已加密）' : v;
+}
+
+/** 最新一条留档的解密缓存：{ ts, item }。ts 不变就不重复解密。 */
+let latestCache = { ts: null, item: null };
 
 function statusPayload() {
   let cfg = null;
   let cfgError = null;
-  try { cfg = loadConfig({}); } catch (e) { cfgError = e.message; }
-  const history = readHistory({ maxAgeHours: 72, limit: 5 });
+  try { cfg = loadConfig({ resolveSecrets: false }); } catch (e) { cfgError = e.message; }
+  // status 被面板高频轮询（2 秒一次）。留档是 DPAPI 密文，每轮都解一次等于每 2 秒起一个
+  // PowerShell（实测单次 1.5~2s，面板直接卡住）。所以按 ts 缓存：只有出现新条目时才解一次，
+  // 其余时间复用缓存值；更早的条目一律显示"已加密"占位。
+  const rawHistory = readHistory({ maxAgeHours: 72, limit: 5, raw: true });
+  const top = rawHistory[0] || null;
+  if (top && top.ts !== latestCache.ts) {
+    try {
+      const [fresh] = readHistory({ maxAgeHours: 72, limit: 1 });
+      latestCache = { ts: top.ts, item: fresh || null };
+    } catch { latestCache = { ts: top.ts, item: null }; }
+  }
+  const history = rawHistory.map((it, i) => {
+    if (i === 0 && latestCache.item && latestCache.item.ts === it.ts) return latestCache.item;
+    return { ...it, code: maskEncrypted(it.code), subject: maskEncrypted(it.subject) };
+  });
   let clipboardOk = false;
   try { clipboardOk = clipboardAvailable(); } catch { /* ignore */ }
 
@@ -143,6 +168,29 @@ function writeConfigFile(obj) {
   return file;
 }
 
+/** 打码占位符：前端拿到的是这个，不是真凭证 */
+export const SECRET_MASK = '••••••••';
+
+/**
+ * 把 UI 送来的打码 secret 还原成真实值（v1.5.0）。
+ *
+ * 旧实现按**数组下标**回填：`merged.accounts[i]` 对应 `raw.accounts[i]`。
+ * 只要用户删掉一个账号或调整顺序，后面的 secret 就会整体错位——
+ * A 的授权码被写进 B 的账号，属于"静默串号"。现在改为按身份（user/name）匹配。
+ */
+export function restoreMaskedSecrets(accounts, rawAccounts) {
+  const keyOf = (a) => String(a?.user || a?.account || a?.email || a?.name || '').toLowerCase();
+  const byKey = new Map((rawAccounts || []).map((a) => [keyOf(a), a]));
+  return (accounts || []).map((a) => {
+    if (!a || a.secret !== SECRET_MASK) return a;
+    const src = byKey.get(keyOf(a));
+    const { secret, ...rest } = a; // eslint-disable-line no-unused-vars
+    const real = src ? (src.secret || src.authCode || src.appPassword || src.password || '') : '';
+    // 找不到原账号（例如前端凭空造了一条）就留空，绝不猜测性地塞别人的凭证
+    return real ? { ...rest, secret: real } : rest;
+  });
+}
+
 /** SSE 客户端集合 */
 const sseClients = new Set();
 let lastHistoryTs = '';
@@ -205,15 +253,22 @@ function broadcast(event) {
   }
 }
 
-/** 启动后轮询历史文件，把新条目推给 SSE 客户端（2s 粒度足够） */
+/** 启动后轮询历史文件，把新条目推给 SSE 客户端（2s 粒度足够）
+ *
+ * 注意：轮询走 raw（不解密）。历史码现在是 DPAPI 密文，解密要起 PowerShell，
+ * 每 2 秒解一次会把 CPU 烧穿——所以只在"发现新条目"时解一次。
+ */
 function watchHistory() {
   setInterval(() => {
     try {
-      const items = readHistory({ maxAgeHours: 72, limit: 1 });
-      const top = items[0];
-      if (top && top.ts && top.ts !== lastHistoryTs) {
-        if (lastHistoryTs !== '') broadcast({ type: 'code', item: top });
-        lastHistoryTs = top.ts;
+      const rawItems = readHistory({ maxAgeHours: 72, limit: 1, raw: true });
+      const rawTop = rawItems[0];
+      if (rawTop && rawTop.ts && rawTop.ts !== lastHistoryTs) {
+        if (lastHistoryTs !== '') {
+          const [item] = readHistory({ maxAgeHours: 72, limit: 1 });
+          if (item) broadcast({ type: 'code', item });
+        }
+        lastHistoryTs = rawTop.ts;
       }
     } catch { /* ignore */ }
   }, 2000).unref?.();
@@ -243,26 +298,14 @@ async function handleApi(req, res, url) {
       const current = readRawConfig();
       const merged = { ...current, ...body, _error: undefined };
       delete merged._error;
-      // 打码占位的 secret 不写回（保留原值）
-      if (Array.isArray(merged.accounts) && Array.isArray(current.accounts)) {
-        merged.accounts = merged.accounts.map((a, i) => {
-          const prev = current.accounts[i];
-          if (a.secret === '••••••••' && prev) {
-            const { secret, ...rest } = a;
-            // 回到原文里的真实字段
-            const file = findConfigFile();
-            let real = '';
-            if (file) {
-              try {
-                const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-                const ra = (raw.accounts || [])[i] || {};
-                real = ra.secret || ra.authCode || ra.appPassword || ra.password || '';
-              } catch { /* ignore */ }
-            }
-            return { ...rest, secret: real };
-          }
-          return a;
-        });
+      // 打码占位的 secret 不写回（按身份还原，不按下标，避免换序/删除导致串号）
+      if (Array.isArray(merged.accounts)) {
+        const file = findConfigFile();
+        let rawAccounts = [];
+        if (file) {
+          try { rawAccounts = JSON.parse(fs.readFileSync(file, 'utf8')).accounts || []; } catch { /* ignore */ }
+        }
+        merged.accounts = restoreMaskedSecrets(merged.accounts, rawAccounts);
       }
       const file = writeConfigFile(merged);
       logger.info(`配置已保存: ${file}`);
@@ -326,11 +369,20 @@ async function handleApi(req, res, url) {
       const preset = PROVIDERS[provider] || PROVIDERS.custom;
       const current = readRawConfig();
       const accounts = Array.isArray(current.accounts) ? [...current.accounts] : [];
+      // v1.5.1：向导默认把凭证存进密钥库，config.json 只留 sec: 引用。
+      // 旧代码即使前端传 useSecretStore 也只写了个 `sec:名字` 却没有真正入库，
+      // 结果下次登录必然失败——这比发明文更坑，所以这里改成"写引用前先入库"。
+      let storedSecret = secret;
+      if (!secret.startsWith('sec:') && body.useSecretStore !== false) {
+        const secretName = String(body.secretName || `acct-${user.replace(/[^A-Za-z0-9._@-]/g, '_')}`);
+        setSecret(secretName, secret);
+        storedSecret = `sec:${secretName}`;
+      }
       const entry = {
         name: body.name || user,
         provider,
         user,
-        secret: body.useSecretStore ? `sec:${body.secretName || user}` : secret,
+        secret: storedSecret,
       };
       if (provider === 'custom' && body.imapHost) {
         entry.imap = { host: body.imapHost, port: Number(body.imapPort || 993), secure: true };

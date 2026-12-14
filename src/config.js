@@ -44,7 +44,7 @@ export function findConfigFile(explicit) {
   return null;
 }
 
-function normalizeAccount(raw, idx) {
+function normalizeAccount(raw, idx, { resolveSecrets = true } = {}) {
   const user = raw.user || raw.account || raw.email;
   if (!user) throw new Error(`accounts[${idx}] 缺少 user 字段`);
   const providerKey = raw.provider || guessProvider(user) || 'custom';
@@ -54,10 +54,14 @@ function normalizeAccount(raw, idx) {
   const rawSecret = raw.secret ?? raw.authCode ?? raw.appPassword ?? raw.password ?? null;
   let secret = rawSecret;
   if (typeof rawSecret === 'string' && rawSecret.startsWith('sec:')) {
-    try {
-      secret = resolveSecretRef(rawSecret, { pin: process.env.OTP2CLIP_PIN || undefined });
-    } catch (e) {
-      throw new Error(`账号 ${user}: ${e.message}`);
+    // resolveSecrets=false：只读元信息（面板轮询、doctor 概览）时不要解密——
+    // DPAPI 解密要起 PowerShell（本机约 1.5~2s），每 2 秒轮询一次会把面板拖成幻灯片。
+    if (resolveSecrets) {
+      try {
+        secret = resolveSecretRef(rawSecret, { pin: process.env.OTP2CLIP_PIN || undefined });
+      } catch (e) {
+        throw new Error(`账号 ${user}: ${e.message}`);
+      }
     }
   }
   const imap = {
@@ -76,11 +80,16 @@ function normalizeAccount(raw, idx) {
     provider: providerKey,
     providerName: preset.name,
     secret,
+    // 记住"这条凭证来自密钥库引用"这件事：面板/doctor 靠它如实显示存储方式，
+    // 否则解密后只剩明文串，界面上会误报成 plaintext。
+    secretRef: typeof rawSecret === 'string' && rawSecret.startsWith('sec:') ? rawSecret : undefined,
     oauth2: raw.oauth2 || null,
     imap,
     auth: raw.auth || preset.auth,
     markSeen: raw.markSeen, // undefined → 用全局配置
     proxy: raw.proxy || null, // 账号级代理（socks5://… / http://…），覆盖全局
+    // 仅在该账号明确 allowInvalidCert 时放宽证书校验；global 兜底在调用处处理
+    allowInvalidCert: raw.allowInvalidCert === true ? true : undefined,
   };
 }
 
@@ -127,7 +136,7 @@ function accountsFromEnv() {
  * @returns {{accounts: object[], extract: object, clipboard: boolean, notify: boolean,
  *            markSeen: boolean, pollFallbackSeconds: number, logFile: string|null, configFile: string|null}}
  */
-export function loadConfig({ configPath = null, envFile = null } = {}) {
+export function loadConfig({ configPath = null, envFile = null, resolveSecrets = true } = {}) {
   loadDotEnv(envFile);
   const file = findConfigFile(configPath);
   const cfg = file ? readJson(file) : null;
@@ -136,7 +145,7 @@ export function loadConfig({ configPath = null, envFile = null } = {}) {
     ...(cfg?.accounts || []),
     ...accountsFromEnv(),
   ];
-  const accounts = rawAccounts.map(normalizeAccount);
+  const accounts = rawAccounts.map((a, i) => normalizeAccount(a, i, { resolveSecrets }));
   if (accounts.length === 0) {
     throw new Error(
       '未找到任何账号配置。提供 config.json（参考 config.example.json）' +
@@ -159,6 +168,8 @@ export function loadConfig({ configPath = null, envFile = null } = {}) {
     ingestToken: cfg?.ingestToken || process.env.OTP2CLIP_INGEST_TOKEN || null,
     pollFallbackSeconds: Number(cfg?.pollFallbackSeconds || 60),
     proxy: cfg?.proxy || process.env.OTP2CLIP_PROXY || null, // 全局代理（imapflow 原生 SOCKS/HTTP CONNECT）
+    // 全局放宽证书校验（校园网/企业邮箱自签证书场景）。默认 false，账号级可覆盖
+    allowInvalidCert: cfg?.allowInvalidCert === true,
     logFile: cfg?.logFile || path.join(HOME_DIR, 'otp2clip.log'),
     configFile: file,
   };

@@ -5,6 +5,7 @@
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import { extractCode, stripHtml, meetsConfidence } from './extract.js';
+import { imapTlsOptions } from './tls.js';
 import { buildAuth } from './watcher.js';
 
 /**
@@ -23,7 +24,7 @@ export async function listRecentMessages(acc, cfg, opts = {}) {
     logger: false,
     socketTimeout: 30000,
     proxy: acc.proxy || cfg.proxy || undefined,
-    tls: { rejectUnauthorized: true },
+    tls: imapTlsOptions(acc, cfg),
   });
 
   await client.connect();
@@ -85,7 +86,7 @@ export async function getLatestCode(acc, cfg, opts = {}) {
     logger: false,
     socketTimeout: 30000,
     proxy: acc.proxy || cfg.proxy || undefined,
-    tls: { rejectUnauthorized: true },
+    tls: imapTlsOptions(acc, cfg),
   });
 
   await client.connect();

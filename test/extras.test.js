@@ -41,12 +41,31 @@ test('CSV 导入：合并进 config.json 不重复', () => {
   const r = importAccountsToConfig(
     [{ user: 'a@x.com', secret: 'new', provider: 'qq' }, { user: 'b@x.com', secret: 's2' }],
     file,
+    { encrypt: false }, // 这条用例只验证合并语义，显式关掉加密以免依赖密钥库后端
   );
   const cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.equal(r.added, 1);
   assert.equal(r.updated, 1);
   assert.equal(cfg.accounts.length, 2);
   assert.equal(cfg.accounts[0].secret, 'new'); // 同 user 更新凭证
+});
+
+test('CSV 导入：默认把凭证写进密钥库，config 只留 sec: 引用', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'otp2clip-enc-'));
+  const file = path.join(dir, 'config.json');
+  const storeFile = path.join(dir, 'secrets.json');
+  process.env.OTP2CLIP_SECRETS_FILE = storeFile;
+  try {
+    const r = importAccountsToConfig([{ user: 'c@x.com', secret: 'plain-cred', provider: 'qq' }], file);
+    assert.equal(r.encrypted, 1);
+    const cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(cfg.accounts[0].secret, 'sec:acct-c@x.com', 'config 里只能是 sec: 引用');
+    const store = JSON.parse(fs.readFileSync(storeFile, 'utf8'));
+    assert.ok(store['acct-c@x.com'], '凭证应写入密钥库');
+    assert.equal(JSON.stringify(store).includes('plain-cred'), false, '密钥库里不能存明文');
+  } finally {
+    delete process.env.OTP2CLIP_SECRETS_FILE;
+  }
 });
 
 test('meetsConfidence：门槛过滤', () => {

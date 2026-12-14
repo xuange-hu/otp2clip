@@ -59,6 +59,8 @@ export const DEFAULT_PATTERNS = [
     'ig',
   ),
   // P3 通用键值：「code: X7K2M9」「pin = 4821」
+  // 注：自从把裸 `code` 加入关键词表，P1 已覆盖这一类（P1 的连接词/分隔符更宽），
+  // 保留 P3 只为兼容 old behavior，它在 P1 之后执行、实际命中路径极窄。
   new RegExp(
     `\\b(?:code|pin|codice|passcode|código)\\s*(?:is|es|é|:|：|=)\\s*[:：]?\\s*([0-9A-Za-z]{4,8})(?![0-9A-Za-z])`,
     'ig',
@@ -72,8 +74,10 @@ export const DEFAULT_PATTERNS = [
   ),
 ];
 
-// 每个内置模式的置信度档位（1 = 关键词锚定高置信，0 = 通用键值次之）
-const PATTERN_TIERS = [1, 1, 0, 1];
+// 每个内置模式的置信度（不再是"命中即 0.98"：minConfidence 要真能筛）
+// P1 关键词在前、紧邻验证码 → 0.98；P2 代码在前 + 关键词在后 → 0.95；
+// P3 通用键值对（code: / pin:）→ 0.90；P4 拉丁填充句式 → 0.95。
+const PATTERN_TIERS = [0.98, 0.95, 0.90, 0.95];
 
 // 分段验证码：「验证码 123 456」「您的验证码是 123-456」（银行 / 券商常见）
 // 两个数字段拼接后返回，避免只取到 3 位而被 4 位下限挡掉。
@@ -191,9 +195,11 @@ function fallbackScan(text) {
   return best;
 }
 
-/** 置信度（0~1）：pattern 命中看模式级别，score 命中归一化打分 */
+/** 置信度（0~1）：pattern 命中按模式本身给的权重，score 命中归一化打分 */
 function confidenceOf(via, detail = 0) {
-  if (via === 'pattern') return detail >= 1 ? 0.98 : 0.9; // P1/P2/P4 关键词锚定 > P3 通用键值
+  // pattern 的 detail 直接就是该模式的可信度（见 PATTERN_TIERS）；
+  // 这样 minConfidence 才有真实粒度，而不是"只要命中就 0.98"。
+  if (via === 'pattern') return Math.max(0, Math.min(1, Number(detail) || 0.9));
   return Math.max(0.5, Math.min(0.85, 0.45 + detail * 0.05)); // 兜底打分 0.5~0.85
 }
 
@@ -215,7 +221,7 @@ export function extractCode(subject, body, opts = {}) {
     ...DEFAULT_PATTERNS,
   ];
   // 用户自定义正则由用户负责形态，不套内部闸门；内置模式一律过闸
-  const tiers = [...extra.map(() => 1), ...PATTERN_TIERS];
+  const tiers = [...extra.map(() => 1), ...PATTERN_TIERS]; // 自定义正则按最高档（用户自己负责形态）
   const excludes = (opts.excludePatterns || []).map((p) => (p instanceof RegExp ? p : new RegExp(p, 'i')));
 
   for (const [source, text] of sources) {

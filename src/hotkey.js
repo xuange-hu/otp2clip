@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 const HOME_DIR = path.join(os.homedir(), '.otp2clip');
@@ -32,16 +33,21 @@ public class OtpHotkey {
 }
 "@
 
-$hist = Join-Path $env:USERPROFILE '.otp2clip\\history.jsonl'
+$node = '__NODE__'
+$cli = '__CLI__'
 function Paste-LastCode {
   try {
-    $line = Get-Content $hist -Tail 1 -ErrorAction Stop
-    $item = $line | ConvertFrom-Json
-    if ($item.code) {
-      Set-Clipboard -Value $item.code
-      Start-Sleep -Milliseconds 120
-      [System.Windows.Forms.SendKeys]::SendWait("^v")
+    # v1.5.1：留档是加密的（enc:dpapi:...），必须让 CLI 解密后再取，
+    # 绝不能直接读 history.jsonl 末行——那会把密文粘到输入框里。
+    $code = $null
+    if ((Test-Path $node) -and (Test-Path $cli)) {
+      $code = (& $node $cli history --hours 72 --limit 1 --raw 2>$null) -join ''
+      if ($LASTEXITCODE -ne 0) { $code = $null }
     }
+    if (-not $code) { return }
+    Set-Clipboard -Value $code
+    Start-Sleep -Milliseconds 120
+    [System.Windows.Forms.SendKeys]::SendWait("^v")
   } catch { }
 }
 
@@ -58,6 +64,14 @@ while ($true) {
 }
 `;
 
+/** 渲染热键脚本：把当前 node 与 CLI 的绝对路径写进去（热键进程由启动项拉起，没有工作目录可依赖） */
+export function renderHotkeyScript() {
+  const cliPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'otp2clip.js');
+  return HOTKEY_PS1
+    .replace('__NODE__', process.execPath.replace(/'/g, "''"))
+    .replace('__CLI__', cliPath.replace(/'/g, "''"));
+}
+
 export function installHotkey() {
   if (process.platform !== 'win32') {
     return {
@@ -66,7 +80,7 @@ export function installHotkey() {
     };
   }
   fs.mkdirSync(HOME_DIR, { recursive: true });
-  fs.writeFileSync(PS1_PATH, '\uFEFF' + HOTKEY_PS1, 'utf8');
+  fs.writeFileSync(PS1_PATH, '\uFEFF' + renderHotkeyScript(), 'utf8');
   const startup = path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'),
     'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup');
   fs.mkdirSync(startup, { recursive: true });

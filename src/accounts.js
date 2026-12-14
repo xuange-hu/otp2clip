@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { findConfigFile, HOME_DIR } from './config.js';
+import { setSecret } from './secrets.js';
 
 function splitCsvLine(line) {
   const out = [];
@@ -57,20 +58,34 @@ export function parseAccountsCsv(text) {
   return out;
 }
 
-/** 把解析出的账号合并进 config.json，返回 {file, added, updated} */
-export function importAccountsToConfig(accounts, configPath = null) {
+/**
+ * 把解析出的账号合并进 config.json，返回 {file, added, updated, encrypted}
+ *
+ * v1.5.1：默认把凭证写进密钥库（DPAPI / Keychain），config.json 只留 `sec:<name>`。
+ * 之前默认发明文，等于把"README 推荐的加密引用"永远留在纸面上。
+ * 需要明文时显式传 { encrypt: false }（供 `--plaintext` 使用）。
+ */
+export function importAccountsToConfig(accounts, configPath = null, { encrypt = true } = {}) {
   const file = configPath || findConfigFile(null) || path.join(HOME_DIR, 'config.json');
   let cfg = {};
   try { cfg = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* 新建 */ }
   if (!Array.isArray(cfg.accounts)) cfg.accounts = [];
   let added = 0;
   let updated = 0;
+  let encrypted = 0;
   for (const acc of accounts) {
     const idx = cfg.accounts.findIndex((a) => (a.user || a.email) === acc.user);
-    const rec = { provider: acc.provider, user: acc.user, secret: acc.secret };
+    let secret = acc.secret;
+    if (secret && encrypt && !String(secret).startsWith('sec:')) {
+      const name = `acct-${String(acc.user).replace(/[^A-Za-z0-9._@-]/g, '_')}`;
+      setSecret(name, secret);
+      secret = `sec:${name}`;
+      encrypted += 1;
+    }
+    const rec = { provider: acc.provider, user: acc.user, secret };
     if (acc.name) rec.name = acc.name;
     if (idx >= 0) {
-      cfg.accounts[idx] = { ...cfg.accounts[idx], ...rec, secret: acc.secret || cfg.accounts[idx].secret };
+      cfg.accounts[idx] = { ...cfg.accounts[idx], ...rec, secret: secret || cfg.accounts[idx].secret };
       updated += 1;
     } else {
       cfg.accounts.push(rec);
@@ -79,5 +94,5 @@ export function importAccountsToConfig(accounts, configPath = null) {
   }
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
-  return { file, added, updated };
+  return { file, added, updated, encrypted };
 }

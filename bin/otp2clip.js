@@ -15,7 +15,7 @@ import { installService, uninstallService, healDaemonVbs } from '../src/service.
 import { runAll, probeLogin } from '../src/watcher.js';
 import { getLatestCode, listRecentMessages } from '../src/oneshot.js';
 import { watchForCode } from '../src/watchmode.js';
-import { readHistory } from '../src/history.js';
+import { readHistory, clearHistory } from '../src/history.js';
 import { acquireLock } from '../src/lock.js';
 import { setSecret, getSecret, removeSecret, listSecrets, backend } from '../src/secrets.js';
 import { parseAccountsCsv, importAccountsToConfig } from '../src/accounts.js';
@@ -25,8 +25,9 @@ import { startTray } from '../src/tray.js';
 import { sendPaste } from '../src/autopaste.js';
 import { appendHistory } from '../src/history.js';
 import { startUiServer } from '../src/ui.js';
+import { stopDaemon, rescanState, consumeStopRequest } from '../src/control.js';
 import * as logger from '../src/log.js';
-const VERSION = '1.5.3';
+const VERSION = '1.5.4';
 
 /**
  * 守护进程兜底：常驻监听进程绝不能因为某个漏网的 Promise 拒绝而整体退出。
@@ -41,8 +42,28 @@ process.on('unhandledRejection', (reason) => {
   const msg = reason instanceof Error ? (reason.stack || reason.message) : String(reason);
   try { logger.error(`未捕获的 Promise 拒绝（已拦截，进程继续）: ${msg}`); } catch { /* ignore */ }
 });
+
+/**
+ * 未捕获异常的处置（v1.5.1 收紧）：
+ * 旧策略是"记日志、永远继续跑"。问题在于真出了内存/句柄级故障时，进程会带着损坏的
+ * 状态继续监听——它不再报错，但也不再生效，用户以为工具在跑，实际验证码全丢。
+ * 现在的规则：60 秒窗口内累计 3 次，或命中致命错误类型 → 记日志后 exit(1)，
+ * 交给拉起脚本（VBS）在 5 秒后重启一个干净的进程。
+ */
+const RECENT_CRASHES = [];
+const FATAL_CODES = new Set(['ERR_OUT_OF_MEMORY', 'ENOSPC', 'EMFILE', 'ENFILE']);
 process.on('uncaughtException', (err) => {
-  try { logger.error(`未捕获异常（已拦截，进程继续）: ${err?.stack || err}`); } catch { /* ignore */ }
+  try { logger.error(`未捕获异常: ${err?.stack || err}`); } catch { /* ignore */ }
+  const now = Date.now();
+  RECENT_CRASHES.push(now);
+  while (RECENT_CRASHES.length && now - RECENT_CRASHES[0] > 60_000) RECENT_CRASHES.shift();
+  const fatal = FATAL_CODES.has(err?.code) || /out of memory|heap limit/i.test(String(err?.message || ''));
+  if (fatal || RECENT_CRASHES.length >= 3) {
+    try {
+      logger.error(`连续异常（${RECENT_CRASHES.length} 次/60s${fatal ? '，命中致命类型' : ''}）：主动退出，交给拉起脚本重启`);
+    } catch { /* ignore */ }
+    process.exit(1);
+  }
 });
 
 function help() {
@@ -56,7 +77,9 @@ function help() {
                                      等待下一个新验证码到达（E2E/脚本等待场景，默认 120s）
   otp2clip messages [--limit <n>] [--account <name>]
                                      列出最近邮件的提取结果（排查"为什么没识别"）
-  otp2clip history [--hours <n>]     查看最近复制过的验证码留档（默认 72h）
+  otp2clip history [--hours <n>] [--clear]
+                                     查看最近复制过的验证码留档（默认 72h，DPAPI 加密落盘）
+                                     --clear 立即清空留档
   otp2clip test [邮件文本...]         测试提取 + 写剪贴板（不连邮箱）
   otp2clip providers [服务商key]      查看内置服务商 / 开通指引
   otp2clip doctor [--login]          检查配置/剪贴板/IMAP 连通；--login 真实登录验证
@@ -72,11 +95,16 @@ function help() {
                                      打开本地控制面板（默认 http://127.0.0.1:8765）
   otp2clip install-service           安装开机自启（Win/mac/Linux）
   otp2clip uninstall-service         移除开机自启
+  otp2clip stop [--force]             停止后台守护（写哨兵让进程优雅退出，退出码 0 时
+                                     拉起脚本不再重启；旧版脚本用 --force）
+  otp2clip rescan [--all] [--account <id>]
+                                     清空去重账本，让时间窗内旧邮件重新提取（需先 stop）
 
 配置（二选一）:
   1) config.json（参考 config.example.json，支持多账号）
      secret 可写 "sec:<name>" 引用加密密钥库；proxy 支持 socks5:// / http://
      autoPaste=true 复制后自动粘贴；minConfidence 置信度门槛；ingestToken 桥接口令
+     allowInvalidCert=true 放宽证书校验（自签/校园网邮箱；会记 WARN，默认关闭）
   2) 环境变量 / .env：OTP2CLIP_USER + OTP2CLIP_SECRET
      （兼容 QQ_EMAIL_ACCOUNT + QQ_EMAIL_AUTH_CODE；OTP2CLIP_PROXY 全局代理）
 
@@ -279,9 +307,12 @@ async function cmdGet(argv) {
     }
     let via = null;
     if (!noCopy && cfg.clipboard) via = copyToClipboard(latest.code);
-    if (via && cfg.autoPaste) sendPaste();
+    const paste = via && cfg.autoPaste ? sendPaste() : null;
     console.log(`验证码: ${latest.code}｜${latest.from}｜${latest.subject.slice(0, 40)}｜[${latest.accName}]`);
-    console.log(noCopy ? '（--no-copy：未写剪贴板）' : via ? `✅ 已写入剪贴板（${via}）${cfg.autoPaste ? '，并已自动粘贴' : ''}` : '⚠️ 剪贴板写入失败，仅显示');
+    if (noCopy) console.log('（--no-copy：未写剪贴板）');
+    else if (!via) console.log('⚠️ 剪贴板写入失败，仅显示');
+    else if (paste && !paste.sent) console.log(`✅ 已写入剪贴板（${via}），自动粘贴未执行（${paste.reason}）`);
+    else console.log(`✅ 已写入剪贴板（${via}）${paste?.sent ? '，并已自动粘贴' : ''}`);
     return 0;
   } catch (e) {
     console.error(`取码失败: ${e.message}`);
@@ -332,9 +363,11 @@ async function cmdWatch(argv) {
       return 0;
     }
     const via = cfg.clipboard ? copyToClipboard(hit.code) : null;
-    if (via && cfg.autoPaste) sendPaste();
+    const paste = via && cfg.autoPaste ? sendPaste() : null;
     console.log(`验证码: ${hit.code}｜${hit.from}｜${hit.subject.slice(0, 40)}`);
-    console.log(via ? `✅ 已写入剪贴板（${via}）${cfg.autoPaste ? '，并已自动粘贴' : ''}` : cfg.clipboard ? '⚠️ 剪贴板写入失败，仅显示' : '（剪贴板已禁用）');
+    if (!via) console.log(cfg.clipboard ? '⚠️ 剪贴板写入失败，仅显示' : '（剪贴板已禁用）');
+    else if (paste && !paste.sent) console.log(`✅ 已写入剪贴板（${via}），自动粘贴未执行（${paste.reason}）`);
+    else console.log(`✅ 已写入剪贴板（${via}）${paste?.sent ? '，并已自动粘贴' : ''}`);
     return 0;
   } catch (e) {
     console.error(`等待失败: ${e.message}`);
@@ -376,8 +409,20 @@ async function cmdMessages(argv) {
 }
 
 function cmdHistory(argv) {
+  if (argv.includes('--clear')) {
+    const ok = clearHistory();
+    console.log(ok ? '✅ 已清空历史留档（~/.otp2clip/history.jsonl）' : 'ℹ 没有可清空的留档');
+    return 0;
+  }
   const hours = Number(pickArg(argv, '--hours') || 72);
-  const items = readHistory({ maxAgeHours: hours, limit: 20 });
+  const limit = Number(pickArg(argv, '--limit') || 20);
+  const items = readHistory({ maxAgeHours: hours, limit });
+  // --raw：只输出最新一条码值（供脚本 / 全局热键取用）。留档落盘是加密的，必须以解密后的值为准。
+  if (argv.includes('--raw')) {
+    if (items.length === 0) return 3;
+    process.stdout.write(String(items[0].code || ''));
+    return items[0].code ? 0 : 3;
+  }
   if (items.length === 0) {
     console.log(`最近 ${hours}h 内没有复制过验证码（历史留档在 ~/.otp2clip/history.jsonl）`);
     return 0;
@@ -385,7 +430,7 @@ function cmdHistory(argv) {
   console.log(`最近复制过的验证码（${hours}h 内，最新在前）:\n`);
   for (const it of items) {
     const t = new Date(it.ts).toLocaleString('zh-CN', { hour12: false });
-    console.log(`  ${t}  ${it.code}｜${it.account || '-'}｜${it.from}｜${it.subject.slice(0, 40)}`);
+    console.log(`  ${t}  ${it.code}｜${it.account || '-'}｜${it.from}｜${(it.subject || '').slice(0, 40)}`);
   }
   return 0;
 }
@@ -400,8 +445,11 @@ function cmdAccounts(argv) {
     try {
       const text = fs.readFileSync(file, 'utf8');
       const accounts = parseAccountsCsv(text);
-      const r = importAccountsToConfig(accounts);
+      const plaintext = argv.includes('--plaintext');
+      const r = importAccountsToConfig(accounts, null, { encrypt: !plaintext });
       console.log(`✅ 已导入 ${accounts.length} 个账号 → ${r.file}（新增 ${r.added}，更新 ${r.updated}）`);
+      if (r.encrypted) console.log(`   🔐 ${r.encrypted} 条凭证已存入密钥库（config.json 只留 sec: 引用）`);
+      if (plaintext) console.log('   ⚠ 你显式使用了 --plaintext：凭证以明文写入 config.json');
       console.log('   建议: otp2clip doctor --login 验证凭证后再启动监听');
       return 0;
     } catch (e) {
@@ -553,7 +601,52 @@ async function cmdRun() {
     console.log(`🎛  控制面板: ${url}`);
   }).catch(() => { /* 端口被占用等情况不影响监听 */ });
   console.log('按 Ctrl+C 停止');
+
+  // 优雅停止：`otp2clip stop` 写一个哨兵文件，这里每秒查一次。
+  // 以退出码 0 结束，拉起脚本（v1.5.1 起识别退出码）就不会再重启它。
+  const stopWatch = setInterval(() => {
+    if (consumeStopRequest()) {
+      clearInterval(stopWatch);
+      logger.info('收到停止请求（otp2clip stop），优雅退出');
+      process.exit(0);
+    }
+  }, 1000);
+  for (const sig of ['SIGINT', 'SIGTERM']) {
+    process.on(sig, () => {
+      logger.info(`收到 ${sig}，优雅退出`);
+      process.exit(0);
+    });
+  }
+
   await new Promise(() => {}); // 永驻
+  return 0;
+}
+
+async function cmdStop(argv = []) {
+  const force = argv.includes('--force');
+  const r = await stopDaemon({ force });
+  if (r.stopped) {
+    console.log(`✅ 已停止守护进程（pid ${r.pid}，方式: ${r.via === 'graceful' ? '优雅退出' : '强制结束'}）`);
+    if (r.hint) console.log(`   ${r.hint}`);
+    return 0;
+  }
+  console.error(`❌ ${r.reason || '停止失败'}`);
+  if (r.hint) console.error(`   ${r.hint}`);
+  return 1;
+}
+
+function cmdRescan(argv) {
+  const all = argv.includes('--all');
+  const ai = argv.indexOf('--account');
+  const account = ai >= 0 ? argv[ai + 1] : null;
+  const r = rescanState({ account, all });
+  if (!r.ok) {
+    console.error(`❌ ${r.reason}`);
+    return 1;
+  }
+  if (r.note) console.log(`ℹ ${r.note}`);
+  for (const c of r.cleared) console.log(`✅ ${c.id}: 清空 ${c.uids} 条 UID 记账（uidValidity 保留）`);
+  if (r.cleared.length) console.log('   下次启动会重新扫时间窗内的邮件；改过 extraPatterns 后旧邮件因此能被重新提取。');
   return 0;
 }
 
@@ -588,6 +681,8 @@ async function main() {
       if (r.hint) console.log('   ' + r.hint);
       return 0;
     }
+    case 'stop': return cmdStop(argv);
+    case 'rescan': return cmdRescan(argv);
     case '-v': case '--version': case 'version':
       console.log(VERSION); return 0;
     case '-h': case '--help': case 'help':

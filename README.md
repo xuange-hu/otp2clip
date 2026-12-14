@@ -83,6 +83,8 @@ OTP2CLIP_SECRET=你的QQ邮箱授权码
 
 验证码邮件的路径是「发件方 → 邮件服务器 → 你的电脑」。手机要不要装 App、网页版开不开、Foxmail/Outlook 开不开，都与这条路径无关——otp2clip 直接连**邮件服务器**拉取。详见 [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md)。
 
+推送是主路径、周期扫描是兜底：IDLE 推送到达通常 1~3 秒进剪贴板；万一服务器漏推 EXISTS（实测 QQ 对"同账号另一连接 APPEND"的信件就不推），最迟 `pollFallbackSeconds`（默认 60 秒）也会被补扫到。
+
 ## 三个常见问题
 
 ### 1. 登录权限是哪来的？要给工具我的密码吗？
@@ -118,7 +120,9 @@ OTP2CLIP_SECRET=你的QQ邮箱授权码
 | `otp2clip get [--raw] [--no-copy] [--account <name>]` | 一次性取最近一个验证码并复制（`--raw` 只输出码，供脚本/CI；exit 3 = 窗口内无码） |
 | `otp2clip watch [--timeout <s>] [--raw]` | **等待下一个新验证码到达**（E2E/自动化等待场景，默认 120s 超时） |
 | `otp2clip messages [--limit <n>]` | 列出最近邮件的提取结果与置信度（排查"为什么没识别"） |
-| `otp2clip history [--hours <n>]` | 查看最近复制过的验证码留档（默认 72h） |
+| `otp2clip history [--hours <n>] [--clear]` | 查看最近复制过的验证码留档（默认 72h，落盘加密）；`--clear` 清空留档 |
+| `otp2clip stop [--force]` | **优雅停止后台守护**（哨兵文件通知进程退出；`--force` 才 `taskkill /T /F` 兜底） |
+| `otp2clip rescan [--all] [--account <id>]` | **清掉去重账本重新扫**（补录 `extraPatterns` 后不用手改 `state.json`；`--all` 清时间窗内全部 UID） |
 | `otp2clip test [文本]` | 测试提取 + 写剪贴板（显示置信度） |
 | `otp2clip providers [key]` | 查看服务商预设与开通指引 |
 | `otp2clip doctor [--login]` | 检查配置 / 密钥库 / 剪贴板 / IMAP 连通性；`--login` **真实登录验证**（保存/排障前推荐） |
@@ -136,8 +140,10 @@ OTP2CLIP_SECRET=你的QQ邮箱授权码
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `accounts[]` | — | 账号数组：`provider`/`user`/`secret`（或 `oauth2`），可覆盖 `imap.host/port`、`proxy` |
-| `accounts[].secret` | — | 明文，或 `"sec:<name>"` 引用加密密钥库（推荐，配合 `otp2clip secret set`） |
+| `accounts[]` | — | 账号数组：`provider`/`user`/`secret`（或 `oauth2`），可覆盖 `imap.host/port`、`proxy`、`allowInvalidCert` |
+| `accounts[].secret` | — | 明文，或 `"sec:<name>"` 引用加密密钥库（推荐，配合 `otp2clip secret set`；`accounts import`/面板向导默认就走加密） |
+| `accounts[].allowInvalidCert` | `false` | 该账号接受自签/不匹配证书（校园网、企业内网邮箱） |
+| `allowInvalidCert` | `false` | 全局放宽证书校验（账号级优先）；放宽时日志会记 WARN |
 | `clipboard` | `true` | 是否写剪贴板 |
 | `notify` | `false` | 是否弹桌面通知 |
 | `markSeen` | `false` | 是否把处理过的邮件标已读（默认不动邮箱；开启后命中未命中的都标） |
@@ -145,7 +151,7 @@ OTP2CLIP_SECRET=你的QQ邮箱授权码
 | `minConfidence` | `0` | 置信度门槛（如 `0.8`）：低于阈值的命中不投递 |
 | `ingestToken` | — | 短信桥接口令（`otp2clip ingest` 的 POST 鉴权，`X-Otp2Clip-Token` 头） |
 | `maxAgeHours` | `24` | 只处理该时间窗内到达的邮件（防旧邮件/旧验证码误复制） |
-| `pollFallbackSeconds` | `60` | 无 IDLE 服务器的轮询间隔 |
+| `pollFallbackSeconds` | `60` | 兜底扫描间隔：无 IDLE 的服务器按此轮询；有 IDLE 时也按此周期补扫（服务器漏推 EXISTS 时不至于一直不取） |
 | `proxy` | — | 全局代理 `socks5://host:port` / `http://host:port`（账号级 `accounts[].proxy` 覆盖） |
 | `extract.extraPatterns` | `[]` | 自定义提取正则（优先级最高） |
 | `extract.excludePatterns` | `[]` | 自定义排除正则 |
@@ -168,12 +174,29 @@ OTP2CLIP_SECRET=你的QQ邮箱授权码
 
 ## 隐私与安全
 
-- 凭证只存本地 `config.json` / `.env`（已 gitignore），建议 `chmod 600`
+- 凭证默认加密：`otp2clip secret set` / 面板向导 / `accounts import` 都写进密钥库（Win DPAPI / macOS Keychain / Linux 0600），`config.json` 只留 `sec:<name>` 引用
+- **留档也加密（v1.5.4）**：`history.jsonl` 的码值与主题、`last-code.txt` 都按 DPAPI 加密落盘，`otp2clip history` / `Ctrl+Alt+V` 在读取时解密；要退回明文可设 `OTP2CLIP_HISTORY_PLAINTEXT=1`
 - 邮件正文仅在内存中解析，只落盘日志中的码值（可用 `logFile` 关掉）
 - 默认只读：不标记已读、不删信、不发信、不转发
 - **控制面板三道闸（v1.5.0）**：`Host` 必须是回环地址（挡 DNS rebinding）、写请求的 `Origin` 必须是面板自身（挡跨站写操作）、写请求必须是 `application/json`（挡浏览器"简单请求"绕过预检）。此前这三项只有注释、没有实现——任意网页都能用 `text/plain` 改写你的剪贴板或往配置里塞账号
-- **短信桥接（8787）**：拒绝带非本机 `Origin` 的 POST；仍建议配置 `ingestToken`，否则本机任意进程可灌入"验证码"
+- **短信桥接（8787）**：拒绝带非本机 `Origin` 的 POST，并校验 `Host` 只认回环；未配 `ingestToken` 时要求 `Content-Type: application/json`（文档型请求同样会触发预检），启动时打印 WARN。仍建议配 token，否则本机任意进程可灌入"验证码"
 - 详见 [docs/SECURITY.md](docs/SECURITY.md)
+
+## v1.5.4 变更
+
+- **留档不再明文**：`history.jsonl`（码值+主题）与 `last-code.txt` 走 DPAPI 加密，读取时解密；批量解密只起一次 PowerShell，历史轮询不再每 2 秒开进程
+- **凭据默认进密钥库**：`accounts import` 默认写 `sec:` 引用并把凭证加密入库（`--plaintext` 保留旧行为）；面板新建账号同样先入库再写引用——此前"选加密"反而不入库，下次登录必失败
+- **面板按身份回填**：打码 secret 改按 `user` 走，删号/换序不会再串到别的账号；`/api/status` 的 `secretKind` 改看 `secretRef`，"密钥库凭证被误报明文"已修
+- **优雅停止 / 重新扫描**：新增 `otp2clip stop`（哨兵文件，秒级生效、不被拉起脚本重启）与 `otp2clip rescan`（补了 `extraPatterns` 不用手删 `state.json`）；卸载期不再需要"杀 wscript"
+- **自动粘贴不再盲粘**：`autoPaste` 执行前比对前台窗口句柄，窗口被切走就放弃并在日志说明原因；UIPI 拦截也会如实回报
+- **异常退出策略收紧**：`uncaughtException` 不再无条件继续跑——60 秒内累计 3 次，或命中内存/磁盘/句柄类错误，直接退出交拉起脚本重启
+- **拉起脚本识别退出码**：`wscript` 只在非 0 退出时重启，配好 `stop` 后不会自己回来
+- **推送挂掉不再静默**：imapflow 的 IDLE 在 `maxIdleTime` 到期后是"库内部重启 IDLE"，不把控制权交回调用方；一旦服务器漏推 `EXISTS`（实测 QQ 对同账号另一连接 APPEND 进来的信就不推），主循环再也走不到抓取。现在按 `pollFallbackSeconds`（默认 60 秒）独立补扫，推送只当加速器
+- **热键不再粘密文**：`Ctrl+Alt+V` 原先直接读 `history.jsonl` 末行，加密后会把 `enc:dpapi:...` 粘进输入框；改为调 `otp2clip history --raw` 解密取码
+- **面板轮询提速**：`/api/status` 不再每次解密凭证（`resolveSecrets: false`），最新一条留档按 `ts` 缓存——本机实测单次 3.2s → 250ms
+- **自签证书可放行**：`allowInvalidCert`（全局 + 账号级），校园/企业邮箱不再一律连不上
+- **置信度真正分档**：内置模式置信度 0.98/0.95/0.90 分级，`minConfidence` 从此有粒度，不再是"命中一律 0.98"
+- **SMTP 受限时的验收通道**：新增 `scripts/e2e-append.mjs`，用 IMAP APPEND 直接投信进 INBOX，顺带核对留档加密与解密回读
 
 ## v1.5.3 变更
 
@@ -200,6 +223,10 @@ OTP2CLIP_SECRET=你的QQ邮箱授权码
 ## 贡献
 
 欢迎 PR：新增邮箱预设、提取规则、平台适配。加预设只需改 `src/providers.js` 一处；提交前跑 `npm test`。
+
+真实链路自测（会往自己邮箱投一封验证码邮件）：
+- `node scripts/e2e-live.mjs --template zh|en` —— 走 SMTP 自投，验证「投递 → 提取 → 剪贴板」
+- `node scripts/e2e-append.mjs --template zh|en` —— 用 IMAP APPEND 直接投进 INBOX，顺带核对「留档是否加密 + `otp2clip history` 能否解密回读」；SMTP 被服务商限流/关闭时用这个
 
 ## License
 

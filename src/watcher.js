@@ -11,12 +11,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { extractCode, stripHtml, meetsConfidence } from './extract.js';
+import { imapTlsOptions, isInsecureTls } from './tls.js';
 import { copyToClipboard } from './clipboard.js';
 import { sendPaste } from './autopaste.js';
 import { notify } from './notify.js';
 import { refreshAccessToken } from './config.js';
 import { StateStore } from './state.js';
 import { appendHistory, pruneHistory } from './history.js';
+import { encryptText } from './secrets.js';
 import * as logger from './log.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -50,7 +52,7 @@ async function session(acc, cfg, state, hooks = {}) {
     socketTimeout: Number(cfg.socketTimeoutMs) || 25 * 60 * 1000,
     maxIdleTime: Number(cfg.maxIdleMs) || 4 * 60 * 1000,
     proxy: acc.proxy || cfg.proxy || undefined,
-    tls: { rejectUnauthorized: true },
+    tls: imapTlsOptions(acc, cfg),
   });
 
   let draining = null;
@@ -62,6 +64,9 @@ async function session(acc, cfg, state, hooks = {}) {
 
   await client.connect();
   logger.info(`[${acc.name}] 已连接 ${acc.imap.host}:${acc.imap.port}（${acc.user}）`);
+  if (isInsecureTls(acc, cfg)) {
+    logger.warn(`[${acc.name}] ⚠ 已放宽 TLS 证书校验（allowInvalidCert=true）：连接可能被中间人监听`);
+  }
   hooks.onUp?.(); // 连上即通知外层重置退避，别再等 5 分钟
 
   const lock = await client.getMailboxLock('INBOX');
@@ -135,11 +140,25 @@ async function session(acc, cfg, state, hooks = {}) {
     let via = null;
     if (cfg.clipboard) via = copyToClipboard(hit.code);
     if (via && cfg.autoPaste) {
-      setTimeout(() => sendPaste(), 200); // 稍等焦点窗口就绪再发 Ctrl+V
+      // 复制后延迟再发 Ctrl+V：给焦点窗口一点就绪时间。
+      // 粘贴实现会比对前后台窗口句柄，窗口被切走就不发（不再盲粘到别处）。
+      setTimeout(() => {
+        try {
+          const r = sendPaste({ delayMs: Number(cfg.autoPasteDelayMs) || 300 });
+          if (!r.sent) {
+            logger.warn(`[${acc2.name}] 自动粘贴未执行（${r.reason}）：验证码 ${hit.code} 仍在剪贴板`);
+          }
+        } catch (e) {
+          logger.warn(`[${acc2.name}] 自动粘贴异常：${e.message}`);
+        }
+      }, Number(cfg.autoPasteDelayMs) || 200);
     }
     try {
       fs.mkdirSync(path.dirname(LAST_CODE_FILE), { recursive: true });
-      fs.writeFileSync(LAST_CODE_FILE, `${hit.code}\n`, 'utf8');
+      // v1.5.1：落盘前加密（DPAPI）。这文件原本是明文，同用户任何进程都能读。
+      // 拿不到加密后端时退化为明文，但不额外制造新的明文暴露面。
+      const blob = encryptText(`${hit.code}`);
+      fs.writeFileSync(LAST_CODE_FILE, blob ? `enc:${blob}\n` : `${hit.code}\n`, 'utf8');
     } catch { /* ignore */ }
     appendHistory({ code: hit.code, account: acc2.name, from, subject });
     pruneHistory();
@@ -147,23 +166,34 @@ async function session(acc, cfg, state, hooks = {}) {
     if (via) {
       logger.info(`✅ [${acc2.name}] 验证码 ${hit.code} → 剪贴板（${via}）｜${from}｜${subject.slice(0, 40)}`);
     } else if (cfg.clipboard) {
-      logger.warn(`[${acc2.name}] 验证码 ${hit.code} 剪贴板写入失败，已存 ${LAST_CODE_FILE}`);
+      logger.warn(`[${acc2.name}] 验证码 ${hit.code} 剪贴板写入失败，已加密留档（otp2clip history 可查）`);
     } else {
       logger.info(`[${acc2.name}] 验证码 ${hit.code}（剪贴板已禁用）｜${from}`);
     }
     if (cfg.notify) notify('验证码已复制', `${hit.code}（${acc2.name}）`);
   }
 
+  let safetyTimer = null;
   try {
     await drain(); // 开机补漏：抓取所有未读
     client.on('exists', () => { drain().catch(() => {}); }); // IDLE 推送 → 立刻抓
 
     if (supportsIdle) {
+      // v1.5.1：兜底周期扫描。imapflow 的 IDLE 在 maxIdleTime 到期后是「库内部重启 IDLE」，
+      // 不会把控制权交回这里；一旦服务器不推 EXISTS（实测 QQ 对同账号另一连接的 APPEND 就不推），
+      // 主循环就再也走不到 drain，邮件会一直压在 INBOX 里。这里独立定时补扫，把"推送"当加速而非唯一途径。
+      const safetyMs = (Number(cfg.pollFallbackSeconds) || 60) * 1000;
+      safetyTimer = setInterval(() => {
+        if (closed) return;
+        drain().catch(() => {});
+      }, safetyMs);
+      safetyTimer.unref?.();
+
       for (;;) {
         await drain();
         // IDLE 到期或被推送后主动 NOOP 一次：既是心跳（防服务器静默踢线），
         // 也顺手确认连接仍可用，让 closed 检测更早生效。
-        await client.idle().catch(() => {}); // 有新邮件/超时即返回
+        await client.idle().catch(() => {}); // 有新邮件或连接关闭才返回
         if (closed) throw new Error('连接已关闭');
         await client.noop().catch(() => {});
         await sleep(300);
@@ -179,6 +209,7 @@ async function session(acc, cfg, state, hooks = {}) {
       }
     }
   } finally {
+    if (safetyTimer) clearInterval(safetyTimer);
     try { lock.release(); } catch { /* ignore */ }
     await client.logout().catch(() => {});
   }
@@ -221,7 +252,7 @@ export async function probeLogin(acc, cfg = {}) {
     logger: false,
     socketTimeout: 20000,
     proxy: acc.proxy || cfg.proxy || undefined,
-    tls: { rejectUnauthorized: true },
+    tls: imapTlsOptions(acc, cfg),
   });
   try {
     await client.connect();

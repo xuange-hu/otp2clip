@@ -15,17 +15,22 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import * as logger from './log.js';
 
+/** 存储路径在调用时解析：允许测试通过 OTP2CLIP_SECRETS_FILE 隔离，避免污染真实密钥库 */
+function secretsFile() {
+  return process.env.OTP2CLIP_SECRETS_FILE || path.join(os.homedir(), '.otp2clip', 'secrets.json');
+}
 export const SECRETS_FILE = path.join(os.homedir(), '.otp2clip', 'secrets.json');
 const SERVICE = 'otp2clip';
 
 function loadStore() {
-  try { return JSON.parse(fs.readFileSync(SECRETS_FILE, 'utf8')); } catch { return {}; }
+  try { return JSON.parse(fs.readFileSync(secretsFile(), 'utf8')); } catch { return {}; }
 }
 
 function saveStore(store) {
-  fs.mkdirSync(path.dirname(SECRETS_FILE), { recursive: true });
-  fs.writeFileSync(SECRETS_FILE, JSON.stringify(store, null, 2), 'utf8');
-  try { fs.chmodSync(SECRETS_FILE, 0o600); } catch { /* Windows 无 POSIX 权限 */ }
+  const file = secretsFile();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(store, null, 2), 'utf8');
+  try { fs.chmodSync(file, 0o600); } catch { /* Windows 无 POSIX 权限 */ }
 }
 
 function b64(s) { return Buffer.from(s, 'utf8').toString('base64'); }
@@ -172,4 +177,68 @@ export function resolveSecretRef(value, opts = {}) {
     return s;
   }
   return value;
+}
+
+/**
+ * 通用"短文本加密"（历史留档用）。
+ * 没有可用后端（Linux 无钥匙串）时返回 null，调用方自行决定是否退回明文。
+ *
+ * DPAPI 每次调用要起一个 PowerShell（约 1 秒），所以读侧提供批量接口：
+ * 一条命令解多段，避免 20 条历史触发 20 次进程启动。
+ */
+export function encryptText(plain) {
+  const be = backend();
+  if (be === 'dpapi') return `dpapi:${dpapiProtect(String(plain))}`;
+  if (be === 'keychain') {
+    // Keychain 不放短文本（会污染钥匙串），历史留档在 macOS 上退回明文 + 0600
+    return null;
+  }
+  return null;
+}
+
+export function decryptText(blob) {
+  const s = String(blob || '').replace(/^enc:/, '');
+  if (!s.startsWith('dpapi:')) return null;
+  try {
+    return dpapiUnprotect(s.slice(6));
+  } catch {
+    return null;
+  }
+}
+
+/** 批量解密（一次 PowerShell 调用）。返回与入参等长的数组，失败位置为 null。 */
+export function decryptTextMany(blobs) {
+  const list = (blobs || []).map((b) => String(b || ''));
+  const out = new Array(list.length).fill(null);
+  if (backend() !== 'dpapi') return out;
+  const idx = [];
+  const payload = [];
+  list.forEach((b, i) => {
+    const s = b.replace(/^enc:/, '');
+    if (s.startsWith('dpapi:')) { idx.push(i); payload.push(s.slice(6)); }
+  });
+  if (payload.length === 0) return out;
+  const ps = 'Add-Type -AssemblyName System.Security;' +
+    "$lines=[Console]::In.ReadToEnd() -split \"`n\";" +
+    'foreach ($l in $lines) {' +
+    '  $l=$l.Trim(); if (-not $l) { continue }' +
+    '  try {' +
+    '    $b=[Convert]::FromBase64String($l);' +
+    '    $d=[Security.Cryptography.ProtectedData]::Unprotect($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser);' +
+    '    [Console]::Out.WriteLine([Convert]::ToBase64String($d))' +
+    '  } catch { [Console]::Out.WriteLine("") }' +
+    '}';
+  try {
+    const res = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
+      input: payload.join('\n'), encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 20,
+    });
+    const lines = res.split(/\r?\n/);
+    idx.forEach((target, k) => {
+      const line = (lines[k] || '').trim();
+      out[target] = line ? unb64(line) : null;
+    });
+  } catch {
+    // 整批失败：保持全 null，调用方用占位符
+  }
+  return out;
 }
