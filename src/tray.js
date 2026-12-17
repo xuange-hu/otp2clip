@@ -8,14 +8,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const HOME_DIR = path.join(os.homedir(), '.otp2clip');
 const PS1_PATH = path.join(HOME_DIR, 'tray.ps1');
 
-const TRAY_PS1 = `# otp2clip tray — generated, safe to delete
+const TRAY_PS1 = `# otp2clip tray - generated, safe to delete
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
-$hist = Join-Path $env:USERPROFILE '.otp2clip\\history.jsonl'
 $dir  = Join-Path $env:USERPROFILE '.otp2clip'
 
 $icon = New-Object System.Windows.Forms.NotifyIcon
@@ -29,37 +29,58 @@ $miDir  = $menu.Items.Add('Open data folder')
 $miExit = $menu.Items.Add('Exit')
 $icon.ContextMenuStrip = $menu
 
+# v1.5.5: history.jsonl is DPAPI-encrypted on disk since v1.5.4. Reading the raw
+# last line would copy ciphertext ("enc:dpapi:...") into the clipboard, so the
+# copy action must go through the CLI, which decrypts first. Same for the
+# balloon text - showing ciphertext confuses everyone.
+function Get-LatestCode {
+  if ((Test-Path '__NODE__') -and (Test-Path '__CLI__')) {
+    $out = & '__NODE__' '__CLI__' history --hours 72 --limit 1 --raw 2>$null
+    if ($LASTEXITCODE -eq 0 -and $out) { return $out }
+  }
+  return $null
+}
+
 $miCopy.Add_Click({
   try {
-    $line = Get-Content $hist -Tail 1 -ErrorAction Stop
-    $item = $line | ConvertFrom-Json
-    if ($item.code) {
-      Set-Clipboard -Value $item.code
-      $icon.ShowBalloonTip(2000, 'otp2clip', ('Copied: ' + $item.code), 'Info')
+    $code = Get-LatestCode
+    if ($code) {
+      Set-Clipboard -Value $code
+      $icon.ShowBalloonTip(2000, 'otp2clip', ('Copied: ' + $code), 'Info')
+    } else {
+      $icon.ShowBalloonTip(2000, 'otp2clip', 'No code yet (or decryption failed)', 'Info')
     }
   } catch { }
 })
 $miDir.Add_Click({ Start-Process explorer.exe $dir })
 $miExit.Add_Click({ $icon.Visible = $false; $icon.Dispose(); [System.Windows.Forms.Application]::Exit() })
 
-$script:lastTs = ''
+$script:lastCode = ''
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 2000
 $timer.Add_Tick({
   try {
-    $line = Get-Content $hist -Tail 1 -ErrorAction Stop
-    $item = $line | ConvertFrom-Json
-    if ($item.ts -and $item.ts -ne $script:lastTs) {
-      $script:lastTs = $item.ts
-      if ($script:lastTs -ne '') {
-        $icon.ShowBalloonTip(4000, 'otp2clip', ('Code copied: ' + $item.code), 'Info')
-      }
+    $code = Get-LatestCode
+    if ($code -and $code -ne $script:lastCode) {
+      $script:lastCode = $code
+      $icon.ShowBalloonTip(4000, 'otp2clip', ('Code copied: ' + $code), 'Info')
     }
   } catch { }
 })
 $timer.Start()
 [System.Windows.Forms.Application]::Run()
 `;
+
+/**
+ * 生成托盘脚本时把 node 与 CLI 的绝对路径写进去（托盘进程由命令拉起，
+ * 没有工作目录可依赖）。与 hotkey.js 同一套渲染逻辑。
+ */
+function renderTrayScript() {
+  const cliPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'otp2clip.js');
+  const node = process.execPath.replace(/'/g, "''");
+  const cli = cliPath.replace(/'/g, "''");
+  return TRAY_PS1.replace('__NODE__', node).replace('__CLI__', cli);
+}
 
 export function startTray() {
   if (process.platform !== 'win32') {
@@ -69,7 +90,7 @@ export function startTray() {
     };
   }
   fs.mkdirSync(HOME_DIR, { recursive: true });
-  fs.writeFileSync(PS1_PATH, '\uFEFF' + TRAY_PS1, 'utf8');
+  fs.writeFileSync(PS1_PATH, '\uFEFF' + renderTrayScript(), 'utf8');
   const child = spawn('powershell.exe',
     ['-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', PS1_PATH],
     { detached: true, stdio: 'ignore', windowsHide: true });

@@ -143,6 +143,33 @@ test('防误报：金额 / 支付类修饰词', () => {
   assert.equal(extractCode('', 'total amount code: 250000'), null);
 });
 
+test('中文连接词：兜底打分的 kwBefore 必须穿过「验证码是」', () => {
+  // 回归：kwBefore 的 gap 字符类 `[^0-9A-Za-z]{0,12}` 匹配不到「验证码是 123456」
+  // ——「是」是字母字符，gap 走不过去，kwBefore 恒 false，这条最典型的中文句式
+  // 反而进不了兜底打分（P1 模式虽然能中，但句式变体一多就漏）。
+  const viaP1 = extractCode('', '您的验证码是 882154，5 分钟内有效');
+  assert.equal(viaP1 && viaP1.code, '882154');
+  // 制造一个 P1 锚点失效的变体（关键词与码之间隔了 10 个连字符，超出 P1 的 {0,8}），
+  // 逼它走兜底打分——此时 kwBefore 必须能识别「验证码----------是 」前缀
+  const viaScore = extractCode('', '验证码----------是 882154');
+  assert.ok(viaScore, '中文连接词句式必须能进兜底打分');
+  assert.equal(viaScore.code, '882154');
+  assert.equal(viaScore.via, 'score');
+});
+
+test('stripHtml：解码 &quot; / &#39; / &#x27;', () => {
+  // 回归：旧实现只解 &amp;/&lt;/&gt;/&nbsp;/&#\d+;，邮件里 code="123456" 或 code=&#39;123456&#39;
+  // 的引号原样留着，正则锚点打不断——这类邮件提不出码。
+  const h1 = stripHtml('<p>code=&quot;123456&quot;</p>');
+  assert.equal(h1.includes('&quot;'), false, '&quot; 不应残留');
+  assert.ok(h1.includes('"'), '&quot; 应被解码成引号字符');
+  assert.ok(extractCode('', h1), '解码后应能提取');
+  const h2 = stripHtml('<p>code=&#39;123456&#39;</p>');
+  assert.ok(extractCode('', h2), '&#39; 解码后应能提取');
+  const h3 = stripHtml('<p>code=&#x27;123456&#x27;</p>');
+  assert.ok(extractCode('', h3), '&#x27; 解码后应能提取');
+});
+
 test('StateStore: UIDVALIDITY 变化清空记账', async () => {
   const { StateStore } = await import('../src/state.js');
   const fs = await import('node:fs');

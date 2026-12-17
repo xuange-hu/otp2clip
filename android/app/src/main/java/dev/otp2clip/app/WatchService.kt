@@ -1,7 +1,6 @@
 package dev.otp2clip.app
 
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -9,7 +8,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.IBinder
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -24,7 +22,6 @@ import dev.otp2clip.core.OtpWatcher
 class WatchService : Service() {
 
     companion object {
-        const val CHANNEL_ID = "otp"
         const val NOTIF_ID = 1
         const val ACTION_NEW_CODE = "dev.otp2clip.app.NEW_CODE"
         const val EXTRA_CODE = "code"
@@ -41,13 +38,15 @@ class WatchService : Service() {
 
     private var watcher: OtpWatcher? = null
     private lateinit var prefs: Prefs
+    /** 当前 watcher 对应的账号签名：host/port/user/secret/maxAgeHours 任一变化就要重建 */
+    private var watcherSig: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs(this)
-        createChannel()
+        Notif.ensureChannel(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -56,6 +55,13 @@ class WatchService : Service() {
         if (acc == null) {
             stopSelf()
             return START_NOT_STICKY
+        }
+        // 账号配置变了（SetupActivity 改了 host/密码）→ 旧 watcher 拿着过期凭证，
+        // 必须停掉重建；否则服务重启后一直用旧连接，连不上也不自知。
+        val sig = "${acc.host}:${acc.port}:${acc.user}:${acc.secret}:${acc.maxAgeHours}"
+        if (watcher != null && watcherSig != sig) {
+            watcher?.stop()
+            watcher = null
         }
         if (watcher == null) {
             watcher = OtpWatcher(
@@ -77,6 +83,7 @@ class WatchService : Service() {
                 }
                 start()
             }
+            watcherSig = sig
         }
         return START_STICKY
     }
@@ -108,6 +115,7 @@ class WatchService : Service() {
     /** 投递：剪贴板（尽力）+ 通知（确定性路径）+ 历史 + 广播 */
     private fun deliver(code: String, subject: String) {
         prefs.latestCode = code
+        prefs.latestSubject = subject
         prefs.appendHistory(code, subject, System.currentTimeMillis())
 
         // ① 尽力写入剪贴板（Android 10+ 后台可能受限，失败不影响主路径）
@@ -116,17 +124,20 @@ class WatchService : Service() {
             cm.setPrimaryClip(ClipData.newPlainText("otp", code))
         }
 
-        // ② 高优先级通知：点击/操作按钮 → 打开 MainActivity（前台）完成复制
+        // ② 高优先级通知：点击/操作按钮 → 打开 MainActivity（前台）完成复制。
+        // id 用持久化单调计数器，不用 code.hashCode()——不同码 hashCode 碰撞时
+        // 新通知会静默顶掉旧通知，用户直接丢码。
+        val notifId = prefs.nextNotifId()
         val copyIntent = Intent(this, MainActivity::class.java).apply {
             action = "COPY"
             putExtra(EXTRA_CODE, code)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         val pi = PendingIntent.getActivity(
-            this, code.hashCode(), copyIntent,
+            this, notifId, copyIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val notif = NotificationCompat.Builder(this, CHANNEL_ID)
+        val notif = NotificationCompat.Builder(this, Notif.CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_otp)
             .setContentTitle("验证码 $code")
             .setContentText("来自「${subject.take(24)}」· 点按复制")
@@ -136,7 +147,7 @@ class WatchService : Service() {
             .setContentIntent(pi)
             .addAction(R.drawable.ic_otp, "复制", pi)
             .build()
-        getSystemService(NotificationManager::class.java).notify(code.hashCode(), notif)
+        getSystemService(NotificationManager::class.java).notify(notifId, notif)
 
         // ③ 广播给界面
         sendBroadcast(Intent(ACTION_NEW_CODE).putExtra(EXTRA_CODE, code).putExtra(EXTRA_SUBJECT, subject))
@@ -152,7 +163,7 @@ class WatchService : Service() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        return NotificationCompat.Builder(this, Notif.CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_otp)
             .setContentTitle(title)
             .setContentText(text)
@@ -160,15 +171,5 @@ class WatchService : Service() {
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
-    }
-
-    private fun createChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID, "验证码通知",
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply { description = "验证码邮件到达提醒" }
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        }
     }
 }

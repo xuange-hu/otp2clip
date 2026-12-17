@@ -59,10 +59,26 @@ function decryptItems(items) {
   }
   if (fields.length === 0) return items;
   const plain = decryptTextMany(fields);
+  let anyUndecryptable = false;
   pointers.forEach(([it, key], i) => {
-    it[key] = plain[i] == null ? '（无法解密：非本用户/非本机）' : plain[i];
+    const ok = plain[i] != null;
+    if (!ok) anyUndecryptable = true;
+    it[key] = ok ? plain[i] : '（无法解密：非本用户/非本机）';
   });
+  // 标记"这条的解密失败"：调用方（CLI --raw、托盘、热键）必须把它当"没有码"，
+  // 绝不能把占位符文本当成验证码输出或粘贴。
+  if (anyUndecryptable) for (const it of items) it.__undecryptable = true;
   return items;
+}
+
+/** 占位符判定：解密失败时 decryptItems 填入的固定文本 */
+export const PLACEHOLDER_TEXT = '（无法解密：非本用户/非本机）';
+
+/** 某条记录是否"拿不到真码"（解密失败或本来就是占位符） */
+export function isUnusable(item) {
+  if (!item) return true;
+  if (item.__undecryptable) return true;
+  return item.code === PLACEHOLDER_TEXT;
 }
 
 export function readHistory({ maxAgeHours = 72, limit = 20, raw = false } = {}) {

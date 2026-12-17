@@ -19,7 +19,7 @@ import { extractCode, stripHtml } from './extract.js';
 import { copyDetailed, clipboardAvailable } from './clipboard.js';
 import { PROVIDERS, guessProvider } from './providers.js';
 import { loadConfig, HOME_DIR, findConfigFile } from './config.js';
-import { readHistory, HISTORY_FILE } from './history.js';
+import { readHistory, HISTORY_FILE, isUnusable } from './history.js';
 import { setSecret } from './secrets.js';
 import * as logger from './log.js';
 
@@ -33,6 +33,9 @@ const MIME = {
   '.js': 'text/javascript; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.txt': 'text/plain; charset=utf-8',
 };
 
 function json(res, code, obj) {
@@ -47,8 +50,16 @@ function json(res, code, obj) {
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let data = '';
-    req.on('data', (c) => { data += c; if (data.length > 512 * 1024) req.destroy(); });
+    let tooLarge = false;
+    req.on('data', (c) => {
+      data += c;
+      if (data.length > 512 * 1024) {
+        tooLarge = true;
+        req.destroy();
+      }
+    });
     req.on('end', () => {
+      if (tooLarge) return reject(new Error('请求体超过 512KB'));
       if (!data) return resolve({});
       try { resolve(JSON.parse(data)); } catch { reject(new Error('JSON 解析失败')); }
     });
@@ -100,7 +111,7 @@ function statusPayload() {
   const history = rawHistory.map((it, i) => {
     if (i === 0 && latestCache.item && latestCache.item.ts === it.ts) return latestCache.item;
     return { ...it, code: maskEncrypted(it.code), subject: maskEncrypted(it.subject) };
-  });
+  }).filter((it) => !isUnusable(it)); // 解密失败的占位符条目不进"最新码"，否则面板把提示文字当码显示
   let clipboardOk = false;
   try { clipboardOk = clipboardAvailable(); } catch { /* ignore */ }
 
@@ -140,7 +151,11 @@ function readRawConfig() {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
     return {
       ...raw,
+      // 账号字段只做"可编辑字段"的规范化取值，其余原样保留——旧实现只输出白名单，
+      // 用户经面板保存一次配置，oauth2 token、自定义 imap、markSeen 之外的自定义键
+      // 全部静默丢失（等于把账号改残了）。现在以 raw 为底，只覆盖已知可编辑字段。
       accounts: (raw.accounts || []).map((a) => ({
+        ...a,
         name: a.name || '',
         provider: a.provider || guessProvider(a.user || '') || 'custom',
         user: a.user || a.account || a.email || '',
@@ -260,6 +275,8 @@ function broadcast(event) {
  */
 function watchHistory() {
   setInterval(() => {
+    // 没有 SSE 客户端就别轮询：面板没开时每 2 秒读一次历史文件纯属空转。
+    if (sseClients.size === 0) return;
     try {
       const rawItems = readHistory({ maxAgeHours: 72, limit: 1, raw: true });
       const rawTop = rawItems[0];
@@ -296,6 +313,14 @@ async function handleApi(req, res, url) {
       const body = await readBody(req);
       // 允许部分更新：合并到现有
       const current = readRawConfig();
+      // config.json 解析失败时绝不能写：旧实现会把 _error 抹掉后整体覆盖，
+      // 等于用户文件损坏时一键清空全部账号。宁可拒绝保存，让用户先修文件。
+      if (current._error) {
+        return json(res, 409, {
+          ok: false,
+          error: `config.json 解析失败（${current._error}）。为避免覆盖你的配置，保存被拒绝：请先修复该文件。`,
+        });
+      }
       const merged = { ...current, ...body, _error: undefined };
       delete merged._error;
       // 打码占位的 secret 不写回（按身份还原，不按下标，避免换序/删除导致串号）
@@ -368,6 +393,12 @@ async function handleApi(req, res, url) {
       const provider = body.provider || guessProvider(user) || 'custom';
       const preset = PROVIDERS[provider] || PROVIDERS.custom;
       const current = readRawConfig();
+      if (current._error) {
+        return json(res, 409, {
+          ok: false,
+          error: `config.json 解析失败（${current._error}）。为避免覆盖你的配置，写入被拒绝：请先修复该文件。`,
+        });
+      }
       const accounts = Array.isArray(current.accounts) ? [...current.accounts] : [];
       // v1.5.4：向导默认把凭证存进密钥库，config.json 只留 sec: 引用。
       // 旧代码即使前端传 useSecretStore 也只写了个 `sec:名字` 却没有真正入库，

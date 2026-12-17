@@ -72,11 +72,21 @@ export function startIngest({ port = 8787, token = null, extractOpts = {}, deliv
       return;
     }
     let body = '';
+    let tooLarge = false;
     req.on('data', (c) => {
       body += c;
-      if (body.length > 64 * 1024) req.destroy();
+      if (body.length > 64 * 1024) {
+        tooLarge = true;
+        req.destroy();
+      }
     });
     req.on('end', () => {
+      if (tooLarge) {
+        // 旧实现 destroy 后不再响应，客户端一直等到超时——给一个明确的 413。
+        res.writeHead(413, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'body too large (max 64KB)' }));
+        return;
+      }
       const reqToken = req.headers['x-otp2clip-token'] || url.searchParams.get('token');
       if (token && reqToken !== token) {
         res.writeHead(401, { 'Content-Type': 'application/json' });

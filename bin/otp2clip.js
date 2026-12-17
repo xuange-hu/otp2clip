@@ -12,10 +12,10 @@ import { copyToClipboard, clipboardAvailable } from '../src/clipboard.js';
 import { PROVIDERS, guessProvider } from '../src/providers.js';
 import { loadConfig, HOME_DIR } from '../src/config.js';
 import { installService, uninstallService, healDaemonVbs } from '../src/service.js';
-import { runAll, probeLogin } from '../src/watcher.js';
+import { runAll, probeLogin, writeLastCode } from '../src/watcher.js';
 import { getLatestCode, listRecentMessages } from '../src/oneshot.js';
 import { watchForCode } from '../src/watchmode.js';
-import { readHistory, clearHistory } from '../src/history.js';
+import { readHistory, clearHistory, isUnusable, pruneHistory } from '../src/history.js';
 import { acquireLock } from '../src/lock.js';
 import { setSecret, getSecret, removeSecret, listSecrets, backend } from '../src/secrets.js';
 import { parseAccountsCsv, importAccountsToConfig } from '../src/accounts.js';
@@ -23,11 +23,12 @@ import { startIngest } from '../src/ingest.js';
 import { installHotkey, uninstallHotkey } from '../src/hotkey.js';
 import { startTray } from '../src/tray.js';
 import { sendPaste } from '../src/autopaste.js';
+import { notify } from '../src/notify.js';
 import { appendHistory } from '../src/history.js';
 import { startUiServer } from '../src/ui.js';
 import { stopDaemon, rescanState, consumeStopRequest } from '../src/control.js';
 import * as logger from '../src/log.js';
-const VERSION = '1.5.4';
+const VERSION = '1.6.0';
 
 /**
  * 守护进程兜底：常驻监听进程绝不能因为某个漏网的 Promise 拒绝而整体退出。
@@ -418,10 +419,13 @@ function cmdHistory(argv) {
   const limit = Number(pickArg(argv, '--limit') || 20);
   const items = readHistory({ maxAgeHours: hours, limit });
   // --raw：只输出最新一条码值（供脚本 / 全局热键取用）。留档落盘是加密的，必须以解密后的值为准。
+  // 解密失败时 readHistory 填的是占位符——绝不能把占位符当验证码输出（脚本拿到
+  // 一堆中文提示文本，退出码还是 0，下游全部误判成功）。
   if (argv.includes('--raw')) {
-    if (items.length === 0) return 3;
-    process.stdout.write(String(items[0].code || ''));
-    return items[0].code ? 0 : 3;
+    const top = items[0];
+    if (!top || isUnusable(top)) return 3;
+    process.stdout.write(String(top.code || ''));
+    return top.code ? 0 : 3;
   }
   if (items.length === 0) {
     console.log(`最近 ${hours}h 内没有复制过验证码（历史留档在 ~/.otp2clip/history.jsonl）`);
@@ -489,9 +493,14 @@ function cmdIngest(argv) {
     token,
     extractOpts,
     deliver: (hit, text) => {
+      // 与 watcher 投递管线对齐：尊重 clipboard 开关、写 last-code.txt、
+      // 留档后裁剪（否则 ingest 模式下 history.jsonl 无限增长）、发通知。
       let via = null;
-      via = copyToClipboard(hit.code);
+      if (cfg.clipboard !== false) via = copyToClipboard(hit.code);
+      writeLastCode(hit.code);
       appendHistory({ code: hit.code, account: 'ingest', from: 'sms-bridge', subject: text.slice(0, 80) });
+      pruneHistory();
+      if (cfg.notify) notify('验证码已复制', `${hit.code}（短信桥接）`);
       console.log(`✅ [ingest] 验证码 ${hit.code}（置信度 ${hit.confidence.toFixed(2)}）→ ${via ? `剪贴板（${via}）` : '仅留档'}`);
     },
   });

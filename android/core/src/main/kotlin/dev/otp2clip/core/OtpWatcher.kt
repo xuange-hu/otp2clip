@@ -94,15 +94,23 @@ class OtpWatcher(
                 // 补取：时间窗内所有未处理邮件
                 drain(client)
 
-                val supportsIdle = client.capabilities.isEmpty() || client.capabilities.contains("IDLE")
+                // RFC3501：CAPABILITY 响应缺失时不等于支持 IDLE（旧实现把空列表当支持，
+                // 服务器不支持时idle()抛异常 → 外层catch → 断连退避 → 再试IDLE → 死循环敲命令）。
+                // 正确语义：能力已知且含 IDLE 才用；一旦 IDLE 失败/返回 false 就降级轮询。
+                var supportsIdle = client.capabilities.isNotEmpty() && client.capabilities.contains("IDLE")
                 while (running.get()) {
                     if (supportsIdle) {
                         val got = runCatching { client.idle() }.getOrDefault(false)
-                        if (got) drain(client)
-                    } else {
-                        Thread.sleep(config.pollSeconds * 1000L)
-                        drain(client)
+                        if (got) {
+                            drain(client)
+                            continue
+                        }
+                        // IDLE 不可用（服务器拒绝/异常）→ 降级轮询，别再反复敲 IDLE
+                        supportsIdle = false
+                        listener.onStatus("服务器不支持 IDLE，切换轮询")
                     }
+                    Thread.sleep(config.pollSeconds * 1000L)
+                    drain(client)
                 }
             } catch (e: InterruptedException) {
                 break

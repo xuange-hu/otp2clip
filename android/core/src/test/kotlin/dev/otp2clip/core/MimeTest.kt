@@ -71,4 +71,22 @@ class MimeTest {
         val decoded = Mime.decodeQuotedPrintable("AB=\r\nCD=31".toByteArray())
         assertEquals("ABCD1", String(decoded, Charsets.ISO_8859_1))
     }
+
+    @Test
+    fun Q编码词_尾部转义完整解码() {
+        // 回归钉住：Q 词的 =XY 转义在词尾时必须完整解码（码字的 =A0=81 就在词尾）
+        // 旧审计怀疑这里 off-by-one drop 尾部 =XY，实测条件 `i+2 < s.length` 语义正确，
+        // 用用例把行为钉死，防止以后"好心改错"。
+        val raw = "Subject: =?UTF-8?Q?=E9=AA=8C=E8=AF=81=E7=A0=81?=\r\n\r\nbody".toByteArray()
+        val p = Mime.parse(raw)
+        assertEquals("验证码", p.subject)
+    }
+
+    @Test
+    fun Q编码词_不完整转义保留原样() {
+        // RFC2047：残缺转义（=E 后没有两位十六进制）保留字面，不抛异常
+        val raw = "Subject: =?UTF-8?Q?abc=E?=\r\n\r\nbody".toByteArray()
+        val p = Mime.parse(raw)
+        assertTrue(p.subject.contains("abc=E"))
+    }
 }

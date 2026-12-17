@@ -162,7 +162,9 @@ export function loadConfig({ configPath = null, envFile = null, resolveSecrets =
     clipboard: cfg?.clipboard !== false,
     notify: cfg?.notify === true,
     markSeen: cfg?.markSeen === true,
-    maxAgeHours: Number(cfg?.maxAgeHours || 24),
+    // Number('') === 0：config.json 里写成 "" 时旧实现扫描窗口直接归零，
+    // 时间窗内一封邮件都搜不到。空值/非法值一律回退默认 24。
+    maxAgeHours: Number(cfg?.maxAgeHours) > 0 ? Number(cfg.maxAgeHours) : 24,
     minConfidence: Number(cfg?.minConfidence || 0), // 0=不过滤；0.8=只信高置信命中
     autoPaste: cfg?.autoPaste === true, // 复制后自动向焦点窗口发 Ctrl+V（opt-in）
     ingestToken: cfg?.ingestToken || process.env.OTP2CLIP_INGEST_TOKEN || null,

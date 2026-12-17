@@ -29,6 +29,8 @@ class PollWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         val acc = prefs.account() ?: return Result.success()
         if (!prefs.watchEnabled) return Result.success()
 
+        Notif.ensureChannel(applicationContext) // 渠道与服务创建顺序无关，轮询路径也能发通知
+
         runCatching { WatchService.start(applicationContext) }
 
         // 短平快补取：连接 → 时间窗搜索 → 提取 → 通知
@@ -49,11 +51,13 @@ class PollWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                 prefs.markSeen(f.uid)
                 if (hit != null) {
                     prefs.latestCode = hit.code
+                    prefs.latestSubject = parsed.subject
                     prefs.appendHistory(hit.code, parsed.subject, System.currentTimeMillis())
-                    // 通知路径与服务一致：点按复制
+                    // 通知路径与服务一致：点按复制；id 用持久化单调计数器（ hashCode 会碰撞）
+                    val notifId = prefs.nextNotifId()
                     val nm = applicationContext.getSystemService(android.app.NotificationManager::class.java)
                     val pi = android.app.PendingIntent.getActivity(
-                        applicationContext, hit.code.hashCode(),
+                        applicationContext, notifId,
                         android.content.Intent(applicationContext, MainActivity::class.java).apply {
                             action = "COPY"
                             putExtra(WatchService.EXTRA_CODE, hit.code)
@@ -61,7 +65,7 @@ class PollWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                         },
                         android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
                     )
-                    val notif = androidx.core.app.NotificationCompat.Builder(applicationContext, WatchService.CHANNEL_ID)
+                    val notif = androidx.core.app.NotificationCompat.Builder(applicationContext, Notif.CHANNEL_ID)
                         .setSmallIcon(R.drawable.ic_otp)
                         .setContentTitle("验证码 ${hit.code}")
                         .setContentText("来自「${parsed.subject.take(24)}」· 点按复制")
@@ -70,7 +74,7 @@ class PollWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                         .setContentIntent(pi)
                         .addAction(R.drawable.ic_otp, "复制", pi)
                         .build()
-                    nm.notify(hit.code.hashCode(), notif)
+                    nm.notify(notifId, notif)
                 }
             }
         } catch (_: Exception) {

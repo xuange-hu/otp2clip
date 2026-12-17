@@ -315,6 +315,7 @@ textarea { min-height: 120px; resize: vertical; font-family: var(--mono); font-s
       <div class="field">
         <label>授权码 / 应用密码</label>
         <input id="accSecret" type="password" placeholder="粘贴授权码" autocomplete="off">
+        <button class="btn ghost" id="toggleSecret" type="button" style="margin-top:6px;font-size:12px">显示</button>
       </div>
       <div class="field">
         <label>显示名称（可选）</label>
@@ -496,9 +497,10 @@ function renderLatest(item) {
   $('#latestTime').textContent = fmtTime(item.ts);
 }
 
-function renderHistory(items) {
+function renderHistory(items, total) {
   const host = $('#historyList');
-  $('#statCodes').innerHTML = `${items.length}<small>条</small>`;
+  // 统计条数用未过滤的总量——筛选时数字跟着缩，用户会误以为记录丢了
+  $('#statCodes').innerHTML = `${total}<small>条</small>`;
   if (!items.length) {
     host.innerHTML = '<div class="empty"><div class="big">🗂</div>暂无记录，收到验证码后会自动出现在这里</div>';
     return;
@@ -532,7 +534,8 @@ function escapeHtml(s) {
 
 async function loadHistory(filter = '') {
   const r = await api('/api/history?hours=72&limit=100');
-  let items = r.items || [];
+  const all = r.items || [];
+  let items = all;
   if (filter) {
     const q = filter.toLowerCase();
     items = items.filter((it) =>
@@ -541,40 +544,46 @@ async function loadHistory(filter = '') {
       (it.from || '').toLowerCase().includes(q) ||
       (it.account || '').toLowerCase().includes(q));
   }
-  renderHistory(items);
+  renderHistory(items, all.length);
 }
 
 /* ── 提供商 chips ── */
 let providers = [];
+let providersExpanded = false;
+let providerKey = 'qq';
 async function loadProviders() {
   const r = await api('/api/providers');
   providers = r.providers || [];
+  renderChips();
+}
+
+function renderChips() {
   const host = $('#providerChips');
   const top = providers.filter((p) => ['qq', '163', '126', 'gmail', 'outlook', 'icloud', 'yeah', 'aliyun', 'custom'].includes(p.key));
-  host.innerHTML = top.map((p, i) =>
-    `<button class="chip${i === 0 ? ' on' : ''}" data-key="${p.key}">${p.name}</button>`
-  ).join('') + `<button class="chip" data-key="__more">更多 ${providers.length - top.length} 个…</button>`;
+  const list = providersExpanded ? providers : top;
+  // 「更多」是开关不是单向门：展开后出现「收起」，能回到常用列表
+  const more = providersExpanded
+    ? (providers.length > top.length ? `<button class="chip" data-key="__more">收起</button>` : '')
+    : (top.length < providers.length ? `<button class="chip" data-key="__more">更多 ${providers.length - top.length} 个…</button>` : '');
+  host.innerHTML = list.map((p) =>
+    `<button class="chip${p.key === providerKey ? ' on' : ''}" data-key="${p.key}">${p.name}</button>`
+  ).join('') + more;
   host.querySelectorAll('.chip').forEach((c) => {
     c.onclick = () => {
       if (c.dataset.key === '__more') {
-        host.querySelectorAll('.chip').forEach((x) => x.remove());
-        host.innerHTML = providers.map((p) => `<button class="chip" data-key="${p.key}">${p.name}</button>`).join('');
-        host.querySelectorAll('.chip').forEach((n) => {
-          n.onclick = () => selectProvider(n.dataset.key, n);
-        });
+        providersExpanded = !providersExpanded;
+        renderChips();
         return;
       }
-      selectProvider(c.dataset.key, c);
+      providerKey = c.dataset.key;
+      renderChips();
+      selectProvider(providerKey);
     };
   });
-  selectProvider('qq', host.querySelector('.chip'));
 }
 
-function selectProvider(key, el) {
-  $$('#providerChips .chip').forEach((x) => x.classList.remove('on'));
-  if (el) el.classList.add('on');
+function selectProvider(key) {
   $('#customHostField').style.display = key === 'custom' ? 'flex' : 'none';
-  $('#providerChips').dataset.key = key;
 }
 
 /* ── 开关 ── */
@@ -592,6 +601,14 @@ function toggleSw(sel) {
 });
 
 /* ── 动作 ── */
+// 授权码明文切换：type=password 无法核对输没输对，toggle 是刚需
+$('#toggleSecret').onclick = () => {
+  const i = $('#accSecret');
+  const show = i.type === 'password';
+  i.type = show ? 'text' : 'password';
+  $('#toggleSecret').textContent = show ? '隐藏' : '显示';
+};
+
 $('#copyLatest').onclick = async () => {
   const code = $('#latestCode').textContent.trim();
   if (!code || code.startsWith('等待')) return toast('还没有可复制的验证码', 'err');
@@ -601,10 +618,15 @@ $('#copyLatest').onclick = async () => {
 };
 
 $('#refreshHistory').onclick = () => loadHistory($('#historyFilter').value.trim());
-$('#historyFilter').oninput = (e) => loadHistory(e.target.value.trim());
+// 防抖：旧版每敲一个字符就打一次 /api/history，输「QQ邮箱」5 个字符 = 5 次请求
+let filterTimer = null;
+$('#historyFilter').oninput = (e) => {
+  clearTimeout(filterTimer);
+  filterTimer = setTimeout(() => loadHistory(e.target.value.trim()), 300);
+};
 
 $('#saveAccount').onclick = async () => {
-  const provider = $('#providerChips').dataset.key || 'qq';
+  const provider = providerKey;
   const user = $('#accUser').value.trim();
   const secret = $('#accSecret').value.trim();
   if (!user || !secret) return showResult('#accountResult', '邮箱与授权码都要填', true);
@@ -656,7 +678,11 @@ $('#saveSettings').onclick = async () => {
     proxy: $('#cfgProxy').value.trim() || null,
   };
   const r = await api('/api/config', { method: 'PUT', body });
-  if (r.ok) { showResult('#settingsResult', '✅ 设置已保存到 ' + r.file); toast('设置已保存'); }
+  if (r.ok) {
+    showResult('#settingsResult', '✅ 设置已保存到 ' + r.file);
+    toast('设置已保存');
+    refreshAll(); // 旧版保存后不刷新：开关状态/时间窗要等 15s 轮询才反映，用户以为没生效
+  }
   else showResult('#settingsResult', '保存失败：' + (r.error || ''), true);
 };
 

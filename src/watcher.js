@@ -26,6 +26,18 @@ const LAST_CODE_FILE = path.join(os.homedir(), '.otp2clip', 'last-code.txt');
 // 跨重连的投递去重表（模块级，不随 session 重建而清空）
 const recentDeliveries = new Map(); // key: `${accId}::${code}` -> 时间戳
 
+/**
+ * 把最新码写进 last-code.txt（DPAPI 加密落盘；无加密后端时退回明文）。
+ * 供 watcher 投递与 ingest 桥接共用——两处都必须写，否则托盘/热键取不到 ingest 来的码。
+ */
+export function writeLastCode(code) {
+  try {
+    fs.mkdirSync(path.dirname(LAST_CODE_FILE), { recursive: true });
+    const blob = encryptText(`${code}`);
+    fs.writeFileSync(LAST_CODE_FILE, blob ? `enc:${blob}\n` : `${code}\n`, 'utf8');
+  } catch { /* ignore */ }
+}
+
 export function buildAuth(acc) {
   if (acc.oauth2 && (acc.oauth2.accessToken || acc.oauth2.refreshToken)) {
     return refreshAccessToken(acc.oauth2, acc.provider)
@@ -67,7 +79,9 @@ async function session(acc, cfg, state, hooks = {}) {
   if (isInsecureTls(acc, cfg)) {
     logger.warn(`[${acc.name}] ⚠ 已放宽 TLS 证书校验（allowInvalidCert=true）：连接可能被中间人监听`);
   }
-  hooks.onUp?.(); // 连上即通知外层重置退避，别再等 5 分钟
+  // 注意：退避重置不在这里做。旧实现 connect 一成功就重置退避，密码错误时
+  // buildAuth 抛错 → 5 秒重试一次，日志刷屏且服务商可能锁号。等首轮 drain 真跑通
+  // （下面）再重置——能走到 drain 说明凭证可用。
 
   const lock = await client.getMailboxLock('INBOX');
   // UIDVALIDITY 变化（服务器重建文件夹）时 UID 会复用，必须清空本地记账
@@ -92,24 +106,31 @@ async function session(acc, cfg, state, hooks = {}) {
         }
         if (todo.length === 0) return;
         for await (const msg of client.fetch(todo, { source: true }, { uid: true })) {
-          if (msg.uid === undefined) continue;
+          // 先固化 uid：msg.uid 缺失时（极端时序下 fetch 迭代器可能给出无 uid 的条目）
+          // 直接 continue 会让 finally 里 delete(undefined)——认领集合里躺着的真实
+          // uid 永远删不掉，该邮件此后每轮 drain 都被 inFlight 挡住，再也不会被投递。
+          const uid = msg.uid;
+          if (uid === undefined) {
+            inFlight.delete(uid);
+            continue;
+          }
           try {
             const parsed = await simpleParser(msg.source);
             const subject = parsed.subject || '';
             const body = parsed.text || stripHtml(parsed.html || '');
             const hit = extractCode(subject, body, cfg.extract);
-            state.mark(acc.id, msg.uid); // 无论是否命中都记账，避免重复扫描
+            state.mark(acc.id, uid); // 无论是否命中都记账，避免重复扫描
             if (hit && meetsConfidence(hit, cfg.minConfidence)) deliver(acc, hit, subject, parsed);
             else if (hit) logger.info(`[${acc.name}] 命中 ${hit.code} 但置信度 ${hit.confidence.toFixed(2)} < minConfidence，跳过`);
             if (acc.markSeen ?? cfg.markSeen) {
               // 仅在用户显式开启时回写已读（默认不动邮箱）
-              await client.messageFlagsAdd(msg.uid, ['\\Seen'], { uid: true }).catch(() => {});
+              await client.messageFlagsAdd(uid, ['\\Seen'], { uid: true }).catch(() => {});
             }
           } catch (e) {
-            logger.warn(`[${acc.name}] 解析 UID ${msg.uid} 失败: ${e.message}`);
-            state.mark(acc.id, msg.uid); // 坏信不重试，避免死循环
+            logger.warn(`[${acc.name}] 解析 UID ${uid} 失败: ${e.message}`);
+            state.mark(acc.id, uid); // 坏信不重试，避免死循环
           } finally {
-            inFlight.delete(msg.uid);
+            inFlight.delete(uid);
           }
         }
       } finally {
@@ -142,23 +163,24 @@ async function session(acc, cfg, state, hooks = {}) {
     if (via && cfg.autoPaste) {
       // 复制后延迟再发 Ctrl+V：给焦点窗口一点就绪时间。
       // 粘贴实现会比对前后台窗口句柄，窗口被切走就不发（不再盲粘到别处）。
+      // 外层延时与 sendPaste 内部延时必须同一个值：旧实现外层 200ms、内部 300ms，
+      // 内部句柄比对发生在剪贴板还没"稳定"的窗口里，误判 focus-changed。
+      const delay = Number(cfg.autoPasteDelayMs) || 300;
       setTimeout(() => {
         try {
-          const r = sendPaste({ delayMs: Number(cfg.autoPasteDelayMs) || 300 });
+          const r = sendPaste({ delayMs: delay });
           if (!r.sent) {
             logger.warn(`[${acc2.name}] 自动粘贴未执行（${r.reason}）：验证码 ${hit.code} 仍在剪贴板`);
           }
         } catch (e) {
           logger.warn(`[${acc2.name}] 自动粘贴异常：${e.message}`);
         }
-      }, Number(cfg.autoPasteDelayMs) || 200);
+      }, delay);
     }
     try {
-      fs.mkdirSync(path.dirname(LAST_CODE_FILE), { recursive: true });
       // v1.5.4：落盘前加密（DPAPI）。这文件原本是明文，同用户任何进程都能读。
       // 拿不到加密后端时退化为明文，但不额外制造新的明文暴露面。
-      const blob = encryptText(`${hit.code}`);
-      fs.writeFileSync(LAST_CODE_FILE, blob ? `enc:${blob}\n` : `${hit.code}\n`, 'utf8');
+      writeLastCode(hit.code);
     } catch { /* ignore */ }
     appendHistory({ code: hit.code, account: acc2.name, from, subject });
     pruneHistory();
@@ -176,6 +198,7 @@ async function session(acc, cfg, state, hooks = {}) {
   let safetyTimer = null;
   try {
     await drain(); // 开机补漏：抓取所有未读
+    hooks.onUp?.(); // 首轮 drain 跑通 = 凭证可用，这时才重置外层退避
     client.on('exists', () => { drain().catch(() => {}); }); // IDLE 推送 → 立刻抓
 
     if (supportsIdle) {

@@ -20,3 +20,4 @@ android/captures/
 # 测试临时文件
 /test/*.mjs
 /test/*.cjs
+android/core/build-old*/

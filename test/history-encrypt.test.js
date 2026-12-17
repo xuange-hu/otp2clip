@@ -7,7 +7,7 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { appendHistory, readHistory, clearHistory } from '../src/history.js';
+import { appendHistory, readHistory, clearHistory, isUnusable } from '../src/history.js';
 import { backend } from '../src/secrets.js';
 
 function withTempHistory(fn) {
@@ -47,4 +47,21 @@ test('留档：clearHistory 清空文件', () => withTempHistory((file) => {
   assert.equal(clearHistory(), true);
   assert.equal(fs.existsSync(file), false);
   assert.deepEqual(readHistory({ maxAgeHours: 1 }), []);
+}));
+
+test('isUnusable：解密失败的条目必须被识别为"没有码"', () => withTempHistory(() => {
+  // 回归：decryptItems 把解不开的码替换成占位符后，cmdHistory --raw 旧实现
+  // 会把占位符当验证码输出（exit 0），托盘/热键也会把中文提示粘进输入框。
+  // 手工塞一条"密文解不开"的记录（模拟 DPAPI 换了用户/机器后读旧留档）。
+  const file = process.env.OTP2CLIP_HISTORY_FILE;
+  const bad = { code: 'enc:dpapi:AAAA-not-a-real-blob', subject: 'enc:dpapi:AAAA', ts: new Date().toISOString() };
+  fs.appendFileSync(file, JSON.stringify(bad) + '\n', 'utf8');
+  const [item] = readHistory({ maxAgeHours: 1, limit: 1 });
+  assert.ok(item, '条目应被读出');
+  assert.equal(item.code.includes('无法解密'), true, '解不开的码变成占位符');
+  assert.equal(isUnusable(item), true, '占位符条目必须被 isUnusable 拦下');
+  // 正常条目不受影响
+  appendHistory({ code: '482913', subject: 's' });
+  const [good] = readHistory({ maxAgeHours: 1, limit: 1 });
+  assert.equal(isUnusable(good), false, '正常条目不算 unusable');
 }));

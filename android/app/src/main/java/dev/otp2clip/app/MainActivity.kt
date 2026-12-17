@@ -95,7 +95,7 @@ class MainActivity : AppCompatActivity() {
         val code = intent.getStringExtra(WatchService.EXTRA_CODE) ?: return
         clipboard(code)
         Toast.makeText(this, "验证码 $code 已复制", Toast.LENGTH_SHORT).show()
-        showCode(code, prefs.history(1).firstOrNull()?.subject ?: "")
+        showCode(code, prefs.latestSubject ?: prefs.history(1).firstOrNull()?.subject ?: "")
     }
 
     private fun copyLatest() {
@@ -148,8 +148,14 @@ class MainActivity : AppCompatActivity() {
             codeText.text = "——"
             subText.text = "还没有收到验证码"
         }
-        val items = prefs.history(20).map { "${it.code}   ${it.subject.take(18)}" }
-        historyList.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, items)
+        val items = prefs.history(20)
+        historyList.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, items.map { "${it.code}   ${it.subject.take(18)}" })
+        // 历史条目点按即复制（旧版点列表没反应，用户以为应用卡死）
+        historyList.setOnItemClickListener { _, _, pos, _ ->
+            val it = items[pos]
+            clipboard(it.code)
+            Toast.makeText(this, "验证码 ${it.code} 已复制", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun askNotifPermission() {

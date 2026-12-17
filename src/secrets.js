@@ -29,7 +29,11 @@ function loadStore() {
 function saveStore(store) {
   const file = secretsFile();
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(store, null, 2), 'utf8');
+  // 原子写（tmp + rename）：secrets.json 是全量覆盖写，守护进程与 CLI 并发
+  // setSecret 时非原子写会互相截断对方的 JSON，半个文件让两边都读不出东西。
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
+  try { fs.renameSync(tmp, file); } catch { /* Windows 目标被占用时降级直写 */ fs.writeFileSync(file, JSON.stringify(store, null, 2), 'utf8'); }
   try { fs.chmodSync(file, 0o600); } catch { /* Windows 无 POSIX 权限 */ }
 }
 
@@ -61,12 +65,10 @@ function dpapiUnprotect(blob) {
 
 /** macOS Keychain */
 function keychainSet(name, value) {
-  // 先删再写老代码在两种场景必挂：条目本来就不存在（`security` 退出码 44，
-  // 这是首次写入的常态），以及 CI 里登录钥匙串没解锁。删除只是清理旧值，
-  // 有 -U 时 add 自己就会覆盖，所以删失败必须忽略——真正该报错的是 add。
-  try {
-    execFileSync('security', ['delete-generic-password', '-s', SERVICE, '-a', name], { stdio: 'ignore', timeout: 5000 });
-  } catch { /* 条目不存在或钥匙串未解锁：交给 add 决定成败 */ }
+  // 不再"先删后写"：旧实现 delete 成功后若 add 失败（钥匙串锁定 / CI 无解锁的
+  // 登录钥匙串），旧条目已被删掉、新值又没写进去——凭证永久丢失。现在直接 add -U
+  // （-U 本身就是覆盖写）：add 失败时旧条目完好无损，setSecret 捕获异常后退回
+  // 0600 文件，用户最多换存储位置，不会丢凭证。
   // 超时是必须的：钥匙串被锁或弹不出对话框时，security 会一直等，进程跟着挂死
   // （CI 上表现为 job 永远 in_progress）。
   execFileSync('security', ['add-generic-password', '-s', SERVICE, '-a', name, '-w', value, '-U'], { stdio: 'ignore', timeout: 5000 });

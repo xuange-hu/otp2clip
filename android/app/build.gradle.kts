@@ -14,7 +14,7 @@ android {
         // 常驻收码场景刻意停留在 34 保证全天监听；上架 Play 前再升级并改用 WorkManager 常轮询方案。
         targetSdk = 34
         versionCode = 1
-        versionName = "1.0.0"
+        versionName = "1.6.0"
     }
 
     buildTypes {

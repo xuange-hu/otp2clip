@@ -6,9 +6,11 @@ import path from 'node:path';
 
 const MAX_BYTES = 2 * 1024 * 1024;
 let logFile = null;
+let writeCount = 0;
 
 export function setLogFile(p) {
   logFile = p || null;
+  writeCount = 0;
   if (logFile) {
     try { fs.mkdirSync(path.dirname(logFile), { recursive: true }); } catch { /* ignore */ }
   }
@@ -23,7 +25,10 @@ export function log(level, msg) {
   console.log(line);
   if (!logFile) return;
   try {
-    if (fs.existsSync(logFile) && fs.statSync(logFile).size > MAX_BYTES) {
+    // 截断检查每 50 次写做一次：旧实现每次写前都 statSync + 可能全量读+重写，
+    // 2MB 之后的每条日志都是 O(n) 磁盘 IO，监听进程日志量上来后 CPU 明显被拖。
+    writeCount += 1;
+    if (writeCount % 50 === 1 && fs.existsSync(logFile) && fs.statSync(logFile).size > MAX_BYTES) {
       const tail = fs.readFileSync(logFile, 'utf8').split(/\r?\n/).slice(-500).join('\n');
       fs.writeFileSync(logFile, tail + '\n', 'utf8');
     }

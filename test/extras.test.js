@@ -34,6 +34,30 @@ test('CSV 导入：缺 user 列报错', () => {
   assert.throws(() => parseAccountsCsv('provider,secret\nqq,abc'), /user/);
 });
 
+test('CSV 导入：引号内换行不被物理行切断', () => {
+  // 状态机解析器：quoted 字段里的 \n 是字段内容，不是记录边界
+  const csv = 'provider,user,secret\nqq,a@x.com,"line1\nline2"\n';
+  const accs = parseAccountsCsv(csv);
+  assert.equal(accs.length, 1, '两行物理文本只应产出一条账号');
+  assert.equal(accs[0].secret, 'line1\nline2', '换行应保留在 secret 里');
+  assert.equal(accs[0].user, 'a@x.com');
+});
+
+test('CSV 导入：引号内 CRLF 换行去掉 \\r', () => {
+  // Excel 导出常见：quoted 字段里是 \r\n，若不归一化 \r 会混进 secret
+  const csv = 'provider,user,secret\r\nqq,a@x.com,"line1\r\nline2"\r\n';
+  const accs = parseAccountsCsv(csv);
+  assert.equal(accs.length, 1);
+  assert.equal(accs[0].secret, 'line1\nline2', '引号内 CRLF 应归一成 LF');
+});
+
+test('CSV 导入：CRLF 行尾 + 末尾无换行', () => {
+  const csv = 'provider,user,secret\r\nqq,a@x.com,s1\r\ngmail,b@y.com,';
+  const accs = parseAccountsCsv(csv);
+  assert.equal(accs.length, 2);
+  assert.equal(accs[1].secret, undefined, '空 secret 归一成 undefined（与其它空字段一致）');
+});
+
 test('CSV 导入：合并进 config.json 不重复', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'otp2clip-test-'));
   const file = path.join(dir, 'config.json');

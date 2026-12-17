@@ -52,7 +52,19 @@ function Paste-LastCode {
 }
 
 # MOD_CONTROL=2 + MOD_ALT=1 = 3 ; VK 'V' = 0x56
-[void][OtpHotkey]::RegisterHotKey([IntPtr]::Zero, 1, 3, 0x56)
+$regOk = [OtpHotkey]::RegisterHotKey([IntPtr]::Zero, 1, 3, 0x56)
+if (-not $regOk) {
+  # 静默失败最坑：热键被别的程序占用时守护照常跑、Ctrl+Alt+V 却毫无反应。
+  # 弹一次提示让用户知道，而不是让功能悄悄消失。
+  Add-Type -AssemblyName System.Windows.Forms
+  $n = New-Object System.Windows.Forms.NotifyIcon
+  $n.Icon = [System.Drawing.SystemIcons]::Warning
+  $n.Visible = $true
+  $n.ShowBalloonTip(5000, 'otp2clip', 'Ctrl+Alt+V 热键注册失败（可能被其他程序占用）。请关闭占用程序后重试 otp2clip hotkey install', 'Warning')
+  Start-Sleep -Seconds 6
+  $n.Dispose()
+  exit 1
+}
 $msg = New-Object OtpHotkey+MSG
 while ($true) {
   while ([OtpHotkey]::PeekMessage([ref]$msg, [IntPtr]::Zero, 0, 0, 1)) {

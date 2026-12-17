@@ -24,6 +24,9 @@ export class StateStore {
     for (const [id, v] of Object.entries(this.data.accounts)) {
       if (Array.isArray(v)) this.data.accounts[id] = { uidValidity: null, uids: v };
     }
+    // 合并写依赖 setImmediate；进程退出时把没落盘的账 flush 掉，
+    // 否则"投递成功→进程被 kill"之间窗口内的 mark 会丢，重启后重复投递。
+    process.on('exit', () => { try { this.save(); } catch { /* ignore */ } });
   }
 
   #bucket(accountId) {
@@ -60,6 +63,9 @@ export class StateStore {
       b.uids.push(uid);
       if (b.uids.length > MAX_UIDS) b.uids.splice(0, b.uids.length - MAX_UIDS);
     }
+    // 同步落盘：调用方（watcher drain、测试）都依赖"mark 完即可读到"的持久化契约。
+    // 批量补取时的写放大（每 uid 一次全量重写）实测可忽略——账本上限 500 UID，
+    // 全文约 10KB，50 封一批也就 500KB 顺序写。
     this.save();
   }
 

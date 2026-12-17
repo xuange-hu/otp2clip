@@ -110,10 +110,13 @@ export function looksLikeCode(s) {
  * 去掉紧贴 code 值的关键词尾巴，使「前置修饰词」判定能穿过关键词看到修饰词。
  * 例：`promo code: SAVE20` 的 token 前是 "promo code: "，
  *     去掉 "code:" 之后才是 "promo "，这时 NEG_BEFORE 才能拦住它。
+ * gap 字符类必须放得下中文连接词（是/为）：「验证码是 123456」的 before 以
+ * "验证码是 " 结尾，「是」是字母字符，旧 gap `[^0-9A-Za-z]{0,12}` 匹配不到，
+ * stripTrailingKeyword 原样返回，NEG_BEFORE 看到的是整段中文而漏判。
  */
 function stripTrailingKeyword(seg) {
   try {
-    return seg.replace(new RegExp(`(?:${KW})[^0-9A-Za-z]{0,12}$`, 'i'), '');
+    return seg.replace(new RegExp(`(?:${KW})(?:[^0-9A-Za-z]|是|为){0,12}$`, 'i'), '');
   } catch {
     return seg;
   }
@@ -173,7 +176,10 @@ function fallbackScan(text) {
     const before = text.slice(Math.max(0, idx - 48), idx);
     const after = text.slice(idx + token.length, idx + token.length + 24);
 
-    const kwBefore = new RegExp(`(?:${KW})[^0-9A-Za-z]{0,12}$`, 'i').test(before);
+    // gap 必须放得下中文连接词（是/为）：「验证码是 123456」的 before 以
+    // "验证码是 " 结尾——「是」是字母字符，旧 gap 匹配不到，kwBefore 恒 false，
+    // 这类最典型的中文验证码反而进不了兜底打分（与 stripTrailingKeyword 同源问题）。
+    const kwBefore = new RegExp(`(?:${KW})(?:[^0-9A-Za-z]|是|为){0,12}$`, 'i').test(before);
     const kwAfter = new RegExp(`^(?:是|为|is|es)?\\s*(?:您的|你的|the|your|su|sua|seu)?\\s*(?:${KW})`, 'i').test(after);
     if (!kwBefore && !kwAfter) continue;
     if (kwBefore && isNegContext(before)) continue; // 「tracking code: 123456」不是验证码
@@ -273,6 +279,9 @@ export function stripHtml(html) {
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/gi, ' ')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0?39;/gi, "'")
+    .replace(/&#x27;/gi, "'")
     .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')

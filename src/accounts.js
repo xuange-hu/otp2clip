@@ -8,28 +8,50 @@ import path from 'node:path';
 import { findConfigFile, HOME_DIR } from './config.js';
 import { setSecret } from './secrets.js';
 
-function splitCsvLine(line) {
-  const out = [];
+/**
+ * 状态机 CSV 解析：支持带引号字段内的换行（`"a\nb"` 不被物理行切断）。
+ * 旧实现按物理行 splitCsvLine，含换行的引号字段会碎成多行、每行都报
+ * "列数不对"或直接丢字段——备注里带换行的导出文件导入必挂。
+ */
+function parseCsv(text) {
+  const rows = [];
+  let row = [];
   let cur = '';
   let inQ = false;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
     if (inQ) {
       if (ch === '"') {
-        if (line[i + 1] === '"') { cur += '"'; i += 1; } else inQ = false;
+        if (text[i + 1] === '"') { cur += '"'; i += 1; } else inQ = false;
+      } else if (ch === '\r') {
+        // Excel 导出是 CRLF：引号内的换行统一成 LF，避免 \r 混进 secret 尾部
+        if (text[i + 1] !== '\n') cur += '\n';
       } else cur += ch;
-    } else if (ch === '"') inQ = true;
-    else if (ch === ',') { out.push(cur); cur = ''; }
-    else cur += ch;
+    } else if (ch === '"') {
+      inQ = true;
+    } else if (ch === ',') {
+      row.push(cur); cur = '';
+    } else if (ch === '\n') {
+      row.push(cur); rows.push(row); row = []; cur = '';
+      // 处理 \r\n：CRLF 的 \r 会作为字段尾部字符混进值里
+    } else if (ch !== '\r') {
+      cur += ch;
+    }
   }
-  out.push(cur);
-  return out;
+  // 收尾：最后一行没有换行符时也要产出
+  if (cur !== '' || row.length > 0) { row.push(cur); rows.push(row); }
+  return rows;
+}
+
+function splitCsvLine(line) {
+  // 单行场景（表头）直接走状态机，行为与旧实现一致
+  return parseCsv(line + '\n').filter((r) => r.length > 1 || r[0] !== '')[0] || [];
 }
 
 export function parseAccountsCsv(text) {
-  const lines = String(text).replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim());
-  if (lines.length === 0) throw new Error('CSV 为空');
-  const header = splitCsvLine(lines[0]).map((h) => h.trim().toLowerCase());
+  const rows = parseCsv(String(text).replace(/^\uFEFF/, ''));
+  if (rows.length === 0) throw new Error('CSV 为空');
+  const header = (rows[0] || []).map((h) => String(h || '').trim().toLowerCase());
   const col = (...names) => {
     for (const n of names) {
       const i = header.indexOf(n);
@@ -43,15 +65,14 @@ export function parseAccountsCsv(text) {
   const iN = col('name', '名称');
   if (iU < 0) throw new Error('CSV 表头必须含 user 列（可选 provider, secret, name）');
   const out = [];
-  for (const line of lines.slice(1)) {
-    const cols = splitCsvLine(line);
-    const user = (cols[iU] || '').trim();
+  for (const cols of rows.slice(1)) {
+    const user = String(cols[iU] || '').trim();
     if (!user) continue;
     out.push({
-      provider: iP >= 0 ? (cols[iP] || '').trim() || undefined : undefined,
+      provider: iP >= 0 ? String(cols[iP] || '').trim() || undefined : undefined,
       user,
-      secret: iS >= 0 ? (cols[iS] || '').trim() || undefined : undefined,
-      name: iN >= 0 ? (cols[iN] || '').trim() || undefined : undefined,
+      secret: iS >= 0 ? String(cols[iS] || '').trim() || undefined : undefined,
+      name: iN >= 0 ? String(cols[iN] || '').trim() || undefined : undefined,
     });
   }
   if (out.length === 0) throw new Error('CSV 里没有有效账号行');

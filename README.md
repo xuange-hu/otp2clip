@@ -182,6 +182,17 @@ OTP2CLIP_SECRET=你的QQ邮箱授权码
 - **短信桥接（8787）**：拒绝带非本机 `Origin` 的 POST，并校验 `Host` 只认回环；未配 `ingestToken` 时要求 `Content-Type: application/json`（文档型请求同样会触发预检），启动时打印 WARN。仍建议配 token，否则本机任意进程可灌入"验证码"
 - 详见 [docs/SECURITY.md](docs/SECURITY.md)
 
+## v1.6.0 变更（全库审计修复）
+
+- **CSV 导入支持引号内换行**：`parseCsv` 换成状态机解析，`"line1\nline2"` 不再被物理行切断；CRLF 归一、引号转义按 RFC 处理（此前备注带换行的导出文件导入必挂）
+- **提取引擎双端对齐**：JS 与 Kotlin 的关键词右边界、中文连接词 gap（`是`/`为` 是字母字符，旧 gap 走不过去）、`lautet`/`ist` 等连接词、分段码（`123-456` 拼接）、P4 拉丁填充句式、置信度档位（0.98/0.95/0.90/0.95）全部一致；Kotlin 补上缺的形态闸——纯字母 token 不再被当验证码（「Google verification code」曾把 Google 提进剪贴板）
+- **stripHtml 实体解码**：`&quot;` / `&#39;` / `&#x27;` 按序解码（`code="123456"` 这类邮件此前提不出码）
+- **无法解密的历史不再顶掉好码**：`history --raw` 遇到不可解密条目返回 exit 3 而不是把密文当码返回
+- **锁与落盘**：`lock.js` 改用 `O_EXCL` 原子创建（修 TOCTOU 竞态）；`secrets.js` 的 `saveStore` 改 tmp+rename 原子写；`keychainSet` 不再先删后加（add 失败会把已有凭证一起毁掉）
+- **watcher 细节**：`hooks.onUp` 移到首次成功补扫之后（连接失败不再重置退避 → 5 秒一次的重试风暴）；自动粘贴延迟 200/300ms 不一致修掉；fetch 循环先取 `uid` 再 continue，`inFlight` 不再泄漏
+- **Android 侧**：通知 id 改持久化单调计数器（`code.hashCode()` 碰撞会静默顶掉新码通知）；渠道创建抽到 `Notif.ensureChannel`，轮询路径不再静默丢通知；账号配置变化自动重建 watcher（改密码后不再拿旧凭证连）；`BootReceiver` 补排 `PollWorker`；SetupActivity 自定义服务器不再错标成 qq；授权码改 Android Keystore AES-256-GCM 加密落盘；历史条目点按即复制；UID 账本进程内缓存
+- **控制面板**：`72h 内验证码` 统计改用未过滤总量；筛选输入 300ms 防抖（此前每键一次请求）；「更多」chips 可收起；授权码输入加显示/隐藏切换；保存设置后立即刷新状态
+
 ## v1.5.4 变更
 
 - **留档不再明文**：`history.jsonl`（码值+主题）与 `last-code.txt` 走 DPAPI 加密，读取时解密；批量解密只起一次 PowerShell，历史轮询不再每 2 秒开进程

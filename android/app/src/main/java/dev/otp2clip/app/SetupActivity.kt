@@ -52,9 +52,13 @@ class SetupActivity : AppCompatActivity() {
 
         // 回填已有配置
         prefs.account()?.let { acc ->
-            presets.find { it.provider == acc.provider }?.let { p ->
+            val p = presets.find { it.provider == acc.provider }
+            if (p != null) {
                 providerInput.setText(p.label, false)
                 hintText.text = p.hint
+            } else {
+                providerInput.setText("自定义 IMAP", false)
+                hintText.text = presets.first { it.provider == "custom" }.hint
             }
             hostInput.setText(acc.host)
             portInput.setText(acc.port.toString())
@@ -64,7 +68,7 @@ class SetupActivity : AppCompatActivity() {
 
         findViewById<MaterialButton>(R.id.saveBtn).setOnClickListener {
             val label = providerInput.text?.toString() ?: ""
-            val preset = presets.find { it.label == label } ?: presets[0]
+            val preset = presets.find { it.label == label }
             val host = hostInput.text?.toString()?.trim() ?: ""
             val port = portInput.text?.toString()?.toIntOrNull() ?: 993
             val user = userInput.text?.toString()?.trim() ?: ""
@@ -73,7 +77,14 @@ class SetupActivity : AppCompatActivity() {
                 Toast.makeText(this, "服务器、邮箱、授权码都要填", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            prefs.saveAccount(Prefs.Account(preset.provider, host, port, user, secret))
+            // 服务商判定：选中的预设且服务器没被改过 → 预设服务商；否则一律 custom。
+            // 旧逻辑 label 对不上就回落 presets[0]（QQ），自定义服务器被错标成 qq，
+            // 后续按服务商走的差异化逻辑（端口/提示/服务商名）全错。
+            val provider = when {
+                preset != null && preset.host.isNotEmpty() && host == preset.host -> preset.provider
+                else -> "custom"
+            }
+            prefs.saveAccount(Prefs.Account(provider, host, port, user, secret))
             prefs.watchEnabled = true
             WatchService.start(this)
             PollWorker.schedule(this)

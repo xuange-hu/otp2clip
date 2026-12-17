@@ -37,6 +37,39 @@ class ExtractTest {
     }
 
     @Test
+    fun P2档位与JS对齐() {
+        // 回归：旧版 P2 置信度 0.9，JS 版是 0.95——minConfidence=0.95 时两端行为分裂
+        val r = Extract.extractCode("", "123456 是您的验证码")
+        assertNotNull(r)
+        assertEquals(0.95, r.confidence, 1e-9)
+    }
+
+    @Test
+    fun 分段验证码() {
+        // 回归：Kotlin 版没移植 SEGMENTED，「您的验证码是 123-456」会被 P1 截成 "123"
+        val r = Extract.extractCode("", "您的验证码是 123-456，请勿泄露")
+        assertNotNull(r)
+        assertEquals("123456", r.code)
+        assertEquals("pattern", r.via)
+    }
+
+    @Test
+    fun 拉丁填充词句式() {
+        // Google 官方模板；回归：Kotlin 版没移植 P4，整句漏检
+        val r = Extract.extractCode("", "G-482913 is your Google verification code")
+        assertNotNull(r)
+        assertEquals("482913", r.code)
+    }
+
+    @Test
+    fun 德语连接词lautet() {
+        // 回归：CONNECTOR 缺 lautet/ist/est/are 时这类邮件漏检
+        val r = Extract.extractCode("", "Ihr Bestätigungscode lautet 482913")
+        assertNotNull(r)
+        assertEquals("482913", r.code)
+    }
+
+    @Test
     fun 字母数字混合码() {
         val r = Extract.extractCode("", "登录码：X7K2M9，请勿泄露")
         assertNotNull(r)
