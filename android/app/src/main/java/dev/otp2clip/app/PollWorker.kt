@@ -46,10 +46,13 @@ class PollWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             val days = (acc.maxAgeHours + 23) / 24
             val todo = client.uidSearchSince(days.coerceAtLeast(1)).filter { it !in prefs.seenUids() }
             for (f in client.uidFetch(todo)) {
-                val parsed = Mime.parse(f.raw)
-                val hit = Extract.extractCode(parsed.subject, parsed.text)
-                prefs.markSeen(f.uid)
-                if (hit != null) {
+                // 单封坏信跳过：Mime.parse 抛错（畸形 MIME/编码异常）不应中断整批，
+                // 否则这一批里其余验证码邮件全部漏掉（与服务侧 drain 的容错语义一致）。
+                try {
+                    val parsed = Mime.parse(f.raw)
+                    val hit = Extract.extractCode(parsed.subject, parsed.text)
+                    prefs.markSeen(f.uid)
+                    if (hit != null) {
                     prefs.latestCode = hit.code
                     prefs.latestSubject = parsed.subject
                     prefs.appendHistory(hit.code, parsed.subject, System.currentTimeMillis())
@@ -75,6 +78,9 @@ class PollWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                         .addAction(R.drawable.ic_otp, "复制", pi)
                         .build()
                     nm.notify(notifId, notif)
+                }
+                } catch (_: Exception) {
+                    // 坏信跳过，留给下一轮扫描
                 }
             }
         } catch (_: Exception) {

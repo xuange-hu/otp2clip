@@ -58,6 +58,29 @@ test('CSV 导入：CRLF 行尾 + 末尾无换行', () => {
   assert.equal(accs[1].secret, undefined, '空 secret 归一成 undefined（与其它空字段一致）');
 });
 
+test('CSV 导入：config.json 损坏时拒绝覆盖，不得一键清空', () => {
+  // 回归：损坏的配置直接 `cfg = {}` 后写回，proxy / minConfidence / extract
+  // 等全部设置被静默清空，用户毫无察觉。文件存在但 JSON 不合法 → 必须报错。
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'otp2clip-test-'));
+  const file = path.join(dir, 'config.json');
+  fs.writeFileSync(file, '{ this is not valid json', 'utf8');
+  assert.throws(
+    () => importAccountsToConfig([{ user: 'a@x.com', secret: 's1' }], file, { encrypt: false }),
+    /损坏/,
+    '损坏的 config.json 必须拒绝导入',
+  );
+  // 原文件内容不被改写
+  assert.equal(fs.readFileSync(file, 'utf8'), '{ this is not valid json', '损坏文件必须保持原样');
+});
+
+test('CSV 导入：原子写，不留 .tmp 残留', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'otp2clip-test-'));
+  const file = path.join(dir, 'config.json');
+  importAccountsToConfig([{ user: 'a@x.com', secret: 's1' }], file, { encrypt: false });
+  assert.equal(fs.existsSync(file + '.tmp'), false, '原子写不得留下 tmp 文件');
+  assert.ok(JSON.parse(fs.readFileSync(file, 'utf8')), '写入内容必须是完整 JSON');
+});
+
 test('CSV 导入：合并进 config.json 不重复', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'otp2clip-test-'));
   const file = path.join(dir, 'config.json');

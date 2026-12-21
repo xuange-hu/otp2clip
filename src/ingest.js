@@ -77,7 +77,9 @@ export function startIngest({ port = 8787, token = null, extractOpts = {}, deliv
       body += c;
       if (body.length > 64 * 1024) {
         tooLarge = true;
-        req.destroy();
+        // 不 destroy：destroy 后 socket 已断，下面的 413 根本写不回客户端，
+        // 转发器只能干等到连接超时。停止收数据即可，响应照发。
+        req.pause();
       }
     });
     req.on('end', () => {

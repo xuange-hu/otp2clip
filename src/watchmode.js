@@ -47,23 +47,28 @@ export async function watchForCode(acc, cfg, opts = {}) {
     const fresh = (uids || []).filter((u) => !seen.has(u)).sort((x, y) => x - y);
     for (const u of fresh) seen.add(u);
     if (fresh.length === 0) return;
-    for await (const msg of client.fetch(fresh, { source: true, internalDate: true }, { uid: true })) {
-      if (found) return;
-      try {
-        const parsed = await simpleParser(msg.source);
-        const subject = parsed.subject || '';
-        const body = parsed.text || stripHtml(parsed.html || '');
-        const hit = extractCode(subject, body, cfg.extract);
-        if (hit && meetsConfidence(hit, cfg.minConfidence)) {
-          found = {
-            code: hit.code,
-            subject,
-            from: parsed.from?.value?.[0]?.address || '',
-            date: msg.internalDate || parsed.date || new Date(),
-          };
-          return;
-        }
-      } catch { /* 坏信跳过 */ }
+    try {
+      for await (const msg of client.fetch(fresh, { source: true, internalDate: true }, { uid: true })) {
+        if (found) return;
+        try {
+          const parsed = await simpleParser(msg.source);
+          const subject = parsed.subject || '';
+          const body = parsed.text || stripHtml(parsed.html || '');
+          const hit = extractCode(subject, body, cfg.extract);
+          if (hit && meetsConfidence(hit, cfg.minConfidence)) {
+            found = {
+              code: hit.code,
+              subject,
+              from: parsed.from?.value?.[0]?.address || '',
+              date: msg.internalDate || parsed.date || new Date(),
+            };
+            return;
+          }
+        } catch { /* 单条坏信跳过：fetch 迭代中途抛错会打断整个等待循环，坏信不该有这种杀伤力 */ }
+      }
+    } catch (e) {
+      // 整批 fetch 失败（连接抖动）同样不致命：等待循环继续，下轮再试
+      await sleep(1000);
     }
   }
 

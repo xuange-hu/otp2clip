@@ -65,3 +65,19 @@ test('isUnusable：解密失败的条目必须被识别为"没有码"', () => wi
   const [good] = readHistory({ maxAgeHours: 1, limit: 1 });
   assert.equal(isUnusable(good), false, '正常条目不算 unusable');
 }));
+
+test('留档：一条坏记录不得连坐整批好码（v1.6.0 回归）', () => withTempHistory((file) => {
+  // 回归：v1.6.0 的 decryptItems 只要任意一个字段解密失败，就把所有条目都打上
+  // __undecryptable——一条换机后解不开的旧留档会连坐，解密成功的最新好码
+  // 也被 CLI --raw / 托盘 / 热键判为"没有码"，功能整体瘫痪。
+  appendHistory({ code: '111111', subject: '第一条' });
+  const bad = { code: 'enc:dpapi:AAAA-not-a-real-blob', subject: 'enc:dpapi:AAAA', ts: new Date().toISOString() };
+  fs.appendFileSync(file, JSON.stringify(bad) + '\n', 'utf8');
+  const items = readHistory({ maxAgeHours: 1, limit: 5 });
+  const good = items.find((it) => it.code === '111111');
+  assert.ok(good, '好码必须被读出');
+  assert.equal(isUnusable(good), false, '解密成功的条目绝不能被坏记录连坐');
+  const badItem = items.find((it) => it.code.includes('无法解密'));
+  assert.ok(badItem, '坏记录仍被识别为占位符');
+  assert.equal(isUnusable(badItem), true, '坏记录自己必须被判为 unusable');
+}));

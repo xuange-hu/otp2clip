@@ -57,7 +57,10 @@ $miExit.Add_Click({ $icon.Visible = $false; $icon.Dispose(); [System.Windows.For
 
 $script:lastCode = ''
 $timer = New-Object System.Windows.Forms.Timer
-$timer.Interval = 2000
+# 取码必须走 CLI（留档已加密），每次 tick 就是一个 node 进程。2 秒一次
+# = 每分钟 30 个进程，开销大且剪贴板操作互相抢占；验证码是低频事件，
+# 5 秒的感知延迟完全可接受。
+$timer.Interval = 5000
 $timer.Add_Tick({
   try {
     $code = Get-LatestCode

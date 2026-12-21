@@ -28,7 +28,7 @@ import { appendHistory } from '../src/history.js';
 import { startUiServer } from '../src/ui.js';
 import { stopDaemon, rescanState, consumeStopRequest } from '../src/control.js';
 import * as logger from '../src/log.js';
-const VERSION = '1.6.0';
+const VERSION = '1.6.1';
 
 /**
  * 守护进程兜底：常驻监听进程绝不能因为某个漏网的 Promise 拒绝而整体退出。
@@ -339,7 +339,10 @@ function selectAccount(cfg, argv) {
 
 async function cmdWatch(argv) {
   const raw = argv.includes('--raw');
-  const timeoutSec = Number(pickArg(argv, '--timeout') || 120);
+  const timeoutRaw = Number(pickArg(argv, '--timeout') || 120);
+  // Number('abc') 是 NaN：deadline = Date.now() + NaN 后，`Date.now() < deadline`
+  // 恒为 false，等待循环一次都不进，直接报"没等到"——用户以为没收到邮件，实际是参数没解析。
+  const timeoutSec = Number.isFinite(timeoutRaw) && timeoutRaw > 0 ? timeoutRaw : 120;
   let cfg;
   try {
     cfg = loadConfig({});

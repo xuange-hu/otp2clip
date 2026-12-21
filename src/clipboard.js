@@ -9,7 +9,10 @@ import path from 'node:path';
 
 function run(cmd, args, input) {
   try {
-    const r = spawnSync(cmd, args, { input, encoding: 'utf8', timeout: 2000, windowsHide: true });
+    // 4 秒而非 2 秒：spawnSync 超时会把"还在跑"的进程杀掉，剪贴板写入
+    // 在慢系统 / 首次冷启动（进程尚未入内存）时完全可能超过 2 秒，超时即
+    // 误判为失败，然后还会去试更慢的 PowerShell 兜底，雪上加霜。
+    const r = spawnSync(cmd, args, { input, encoding: 'utf8', timeout: 4000, windowsHide: true });
     return !r.error && r.status === 0;
   } catch {
     return false;

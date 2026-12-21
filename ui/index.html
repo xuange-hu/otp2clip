@@ -506,8 +506,8 @@ function renderHistory(items, total) {
     return;
   }
   host.innerHTML = items.map((it) => `
-    <div class="item" data-code="${it.code}">
-      <div class="c">${it.code}</div>
+    <div class="item" data-code="${escapeHtml(it.code)}">
+      <div class="c">${escapeHtml(it.code)}</div>
       <div class="info">
         <div class="t">${escapeHtml(it.subject || '(无主题)')}</div>
         <div class="s">${escapeHtml(it.from || it.account || '')} · ${fmtTime(it.ts)}</div>
@@ -635,7 +635,9 @@ $('#saveAccount').onclick = async () => {
     user,
     secret,
     name: $('#accName').value.trim() || user,
-    imapHost: $('#accHost').value.trim() || undefined,
+    // 非 custom 服务商的服务端地址由预设固定，UI 传了也会被服务端忽略——
+    // 不清空的话用户留着自定义 host 以为生效了，实际连的是预设地址，排查时无从看起。
+    imapHost: provider === 'custom' ? $('#accHost').value.trim() || undefined : undefined,
     imapPort: 993,
   };
   const r = await api('/api/account', { method: 'POST', body });
@@ -704,7 +706,9 @@ function connectSSE() {
         latest = d.item;
         renderLatest(d.item);
         loadHistory($('#historyFilter').value.trim());
-        toast(`新验证码 ${d.item.code} 已复制`);
+        // 文案只说"收到"：剪贴板写入在服务端独立完成，SSE 事件不携带写入结果，
+        // 写成"已复制"在写入失败时是撒谎（与 watcher 通知文案同一原则）。
+        toast(`收到新验证码 ${d.item.code}`);
       }
     } catch { /* ignore */ }
   };

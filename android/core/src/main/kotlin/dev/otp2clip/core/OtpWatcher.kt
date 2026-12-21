@@ -31,6 +31,9 @@ class OtpWatcher(
 
     private val running = AtomicBoolean(false)
     private var thread: Thread? = null
+    /** 代际标记：stop() 后旧线程退出时的回调必须只认自己的代际，
+     *  否则旧 watcher 线程退出时 onStatus("已停止") 会盖掉新 watcher 刚发出的状态通知。 */
+    private var generation = 0L
 
     /** uid 去重账本：uidValidity 变化即整体作废 */
     var stateProvider: StateProvider = InMemoryState()
@@ -60,8 +63,13 @@ class OtpWatcher(
     }
 
     fun start() {
-        if (!running.compareAndSet(false, true)) return
-        thread = Thread({ loop() }, "otp2clip-watch").apply {
+        // 不用 compareAndSet(false,true) 做独占门：stop() 是协作式的，旧线程可能还没退出，
+        // 此时 running 仍为 true，新 start() 会直接 return 导致新 watcher 永不启动、服务假死。
+        // 用代际推进：start 即推进代际并复位 running，新线程以新代际运行，旧线程循环条件
+        // gen == generation 立即失效自行退出。
+        val gen = ++generation
+        running.set(true)
+        thread = Thread({ loop(gen) }, "otp2clip-watch").apply {
             isDaemon = true
             start()
         }
@@ -69,13 +77,14 @@ class OtpWatcher(
 
     fun stop() {
         running.set(false)
+        generation++ // 旧代际立即作废，旧线程的退出回调与后续状态都不再生效
         thread?.interrupt()
         thread = null
     }
 
-    private fun loop() {
+    private fun loop(gen: Long) {
         var backoff = 3_000L
-        while (running.get()) {
+        while (running.get() && gen == generation) {
             var client: ImapClient? = null
             try {
                 listener.onStatus("连接中…")
@@ -128,7 +137,8 @@ class OtpWatcher(
                 runCatching { client?.close() }
             }
         }
-        listener.onStatus("已停止")
+        // 退出回调带代际守卫：旧代线程退出时不得再碰 listener（它已指向新的 watcher）
+        if (gen == generation) listener.onStatus("已停止")
     }
 
     /** 扫描时间窗内未处理的邮件并分发 */

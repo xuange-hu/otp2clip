@@ -59,15 +59,23 @@ function decryptItems(items) {
   }
   if (fields.length === 0) return items;
   const plain = decryptTextMany(fields);
-  let anyUndecryptable = false;
+  // 只把"自己解密失败"的条目标记为不可用。旧实现（v1.6.0 引入的回归）只要
+  // 有任意一个字段失败就把 items 里所有条目都打上 __undecryptable——
+  // 一条坏记录（如换机后无法解密的旧留档）会连坐整批，解密成功的好码
+  // 也被 CLI --raw / 托盘 / 热键判为"拿不到码"，功能整体瘫痪。
+  const badItems = new Set();
   pointers.forEach(([it, key], i) => {
     const ok = plain[i] != null;
-    if (!ok) anyUndecryptable = true;
-    it[key] = ok ? plain[i] : '（无法解密：非本用户/非本机）';
+    if (!ok) {
+      it[key] = PLACEHOLDER_TEXT;
+      badItems.add(it);
+    } else {
+      it[key] = plain[i];
+    }
   });
   // 标记"这条的解密失败"：调用方（CLI --raw、托盘、热键）必须把它当"没有码"，
   // 绝不能把占位符文本当成验证码输出或粘贴。
-  if (anyUndecryptable) for (const it of items) it.__undecryptable = true;
+  for (const it of badItems) it.__undecryptable = true;
   return items;
 }
 

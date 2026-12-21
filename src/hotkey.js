@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 
 const HOME_DIR = path.join(os.homedir(), '.otp2clip');
 const PS1_PATH = path.join(HOME_DIR, 'hotkey.ps1');
@@ -99,9 +99,14 @@ export function installHotkey() {
   const batPath = path.join(startup, 'otp2clip-hotkey.bat');
   fs.writeFileSync(batPath,
     `@echo off\r\npowershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "${PS1_PATH}"\r\n`, 'utf8');
-  // 立即拉起一次
-  spawnSync('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', PS1_PATH],
-    { detached: true, stdio: 'ignore', windowsHide: true }).unref?.();
+  // 立即拉起一次。
+  // 注意：守护脚本是 `while ($true)` 常驻进程——绝不能用 spawnSync 拉起，
+  // 它会一直等守护退出，`otp2clip hotkey install` 直接永久卡死。
+  // 用 spawn + detached + unref：进程自持，命令立即返回。
+  try {
+    spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', PS1_PATH],
+      { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  } catch { /* ignore */ }
   return { ok: true, installed: [PS1_PATH, batPath] };
 }
 

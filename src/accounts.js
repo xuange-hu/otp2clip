@@ -89,7 +89,17 @@ export function parseAccountsCsv(text) {
 export function importAccountsToConfig(accounts, configPath = null, { encrypt = true } = {}) {
   const file = configPath || findConfigFile(null) || path.join(HOME_DIR, 'config.json');
   let cfg = {};
-  try { cfg = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* 新建 */ }
+  try {
+    const raw = fs.readFileSync(file, 'utf8');
+    // 文件存在但 JSON 损坏时，绝不能直接 `cfg = {}` 后写回——那等于把
+    // proxy / minConfidence / extract 等全部设置一键清空，且没有任何提示。
+    // 区分"文件不存在（新建，安全）"与"文件存在但损坏（拒绝覆盖，让用户先修）"。
+    if (raw.trim()) cfg = JSON.parse(raw);
+  } catch (e) {
+    if (fs.existsSync(file)) {
+      throw new Error(`config.json 已损坏，无法在不丢配置的前提下导入: ${e.message}。请先备份并修复该文件再导入`);
+    }
+  }
   if (!Array.isArray(cfg.accounts)) cfg.accounts = [];
   let added = 0;
   let updated = 0;
@@ -114,6 +124,10 @@ export function importAccountsToConfig(accounts, configPath = null, { encrypt = 
     }
   }
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
+  // 原子写：直接覆盖的话，写入中途崩溃/断电会留下半个 JSON，整个 config.json
+  // 报废、守护起不来。tmp + rename 保证读者要么看到旧完整内容、要么看到新完整内容。
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
+  fs.renameSync(tmp, file);
   return { file, added, updated, encrypted };
 }

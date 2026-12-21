@@ -1,11 +1,14 @@
 /**
  * 可选桌面通知（复制成功提示）。全部静默失败。
  */
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 
+// 通知是"尽力而为"的旁路：绝不能用 spawnSync——Windows 分支的脚本内
+// Start-Sleep 5 会让每次调用阻塞投递线程约 5 秒，验证码投递管线被通知拖死。
+// spawn 分离自持，进程立即返回。
 function run(cmd, args) {
   try {
-    spawnSync(cmd, args, { timeout: 5000, windowsHide: true });
+    spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref?.();
   } catch { /* ignore */ }
 }
 

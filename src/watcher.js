@@ -106,12 +106,12 @@ async function session(acc, cfg, state, hooks = {}) {
         }
         if (todo.length === 0) return;
         for await (const msg of client.fetch(todo, { source: true }, { uid: true })) {
-          // 先固化 uid：msg.uid 缺失时（极端时序下 fetch 迭代器可能给出无 uid 的条目）
-          // 直接 continue 会让 finally 里 delete(undefined)——认领集合里躺着的真实
-          // uid 永远删不掉，该邮件此后每轮 drain 都被 inFlight 挡住，再也不会被投递。
           const uid = msg.uid;
           if (uid === undefined) {
-            inFlight.delete(uid);
+            // 极端时序下 fetch 迭代器可能给出无 uid 的条目。不能 `delete(undefined)`
+            // ——认领集合里躺着的是真实 uid，删不掉会永远挡住该邮件。
+            // 但也不能放行：没有 uid 就无法记账，重连后会再次被认领，必须挡下。
+            logger.warn(`[${acc.name}] fetch 迭代器返回无 uid 条目，已跳过（认领集合保留真实 uid）`);
             continue;
           }
           try {
@@ -192,7 +192,13 @@ async function session(acc, cfg, state, hooks = {}) {
     } else {
       logger.info(`[${acc2.name}] 验证码 ${hit.code}（剪贴板已禁用）｜${from}`);
     }
-    if (cfg.notify) notify('验证码已复制', `${hit.code}（${acc2.name}）`);
+    if (cfg.notify) {
+      // 文案必须与真实投递状态一致：剪贴板失败时说"已复制"是撒谎，
+      // 用户会以为码已经在剪贴板里，转身去 Ctrl+V 粘到空的。
+      if (via) notify('验证码已复制', `${hit.code}（${acc2.name}）`);
+      else if (cfg.clipboard) notify('验证码已捕获', `${hit.code}（${acc2.name}，剪贴板写入失败，可用 otp2clip history 查看）`);
+      else notify('验证码已捕获', `${hit.code}（${acc2.name}，剪贴板已禁用）`);
+    }
   }
 
   let safetyTimer = null;
@@ -254,7 +260,9 @@ export async function runAccount(acc, cfg, { state, stopSignal }) {
       const line = `[${acc.name}] 会话结束: ${e.message}，${Math.round(wait / 1000)}s 后重连`;
       if (expected) logger.info(line); else logger.warn(line);
       await sleep(wait);
-      wait = Math.min(wait * 2, 5 * 60 * 1000);
+      // 预期内断连（QQ 等 2 小时会话上限，重连必成功）不惩罚退避：
+      // 旧实现对它也做 `wait * 2`，连续几次预期断连后退避涨到数分钟，恢复变慢。
+      if (!expected) wait = Math.min(wait * 2, 5 * 60 * 1000);
     }
   }
 }
