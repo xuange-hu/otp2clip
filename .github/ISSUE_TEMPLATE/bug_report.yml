@@ -1,0 +1,29 @@
+---
+name: Bug 报告
+about: 报告使用中的问题，请附复现步骤与环境信息
+title: "[Bug] 一句话描述问题"
+labels: bug
+assignees: ''
+---
+
+## 复现步骤
+1. 执行：`otp2clip ...`（把完整命令贴出来）
+2. 发生：...
+
+## 期望行为
+...
+
+## 实际行为（含报错原文）
+```
+粘贴完整报错/输出
+```
+
+## 环境
+- 系统与版本：（Windows / macOS / Linux，如 Windows 11 24H2）
+- otp2clip 版本：`otp2clip --version`
+- Node 版本：`node --version`
+- 邮箱服务商：（QQ / 163 / Gmail / 自定义…）
+
+## 诊断辅助
+- 日志：`~/.otp2clip/otp2clip.log` 的相关行（可贴关键几行）
+- 若涉及提取，用 `otp2clip messages` 贴出该邮件的识别结果与置信度

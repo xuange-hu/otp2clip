@@ -231,6 +231,15 @@ OTP2CLIP_SECRET=你的QQ邮箱授权码
 - **doctor 探测超时 6s → 15s**：国内网络首次 TLS 握手常超 6 秒，旧值会误报"IMAP 不可达"
 - **2 小时会话上限的断开降为 INFO**：QQ 等服务端到点必断，之前刷 WARN 容易误判故障
 
+## 反馈与讨论
+
+**用起来遇到问题、想要新功能，都欢迎提：**
+
+- **Bug / 功能请求**：到 [GitHub Issues](https://github.com/xuange-hu/otp2clip/issues) 提交（已备好模板，填复现步骤与环境信息即可）
+- **使用交流 / 邮箱适配需求**：[GitHub Discussions](https://github.com/xuange-hu/otp2clip/discussions)
+
+国内邮箱（QQ/163/126 等）的授权码或 IDLE 策略有变动时，在 Discussions 里贴服务商公告链接，我们会尽快适配。
+
 ## 贡献
 
 欢迎 PR：新增邮箱预设、提取规则、平台适配。加预设只需改 `src/providers.js` 一处；提交前跑 `npm test`。
